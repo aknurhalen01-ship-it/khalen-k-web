@@ -321,5 +321,24 @@ check("i18n: wip / sos / share / switches in KZ / RU / EN",
 check("CSP: no inline <script> code or style= attributes added",
       not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html) and " style=" not in html)
 
+# ---------------------------------------------------------------- 5. K-Ai APPK (Android) in final testing, as K-Chat
+appk = open(os.path.join(_paths.WEB, "kai", "appk", "index.html"), encoding="utf-8").read()
+nginx = open(os.path.join(_paths.WEB, "..", "deploy", "nginx", "khalen-app.conf"), encoding="utf-8").read()
+card = html[html.index('href="/kai/appk/"') - 120: html.index('href="/kai/appk/"') + 900]
+check("home: the K-Ai APPK card links to its description page with the same «In development · Soon» badge as K-Chat",
+      "eco-dl-soon" in card and 'data-i18n="eco.apk.soon"' in card and "eco-apk-badge" not in html and "Android · APK" not in html, card)
+check("home: no direct .apk link anywhere on the page", ".apk\"" not in html and ".apk'" not in html)
+check("i18n: eco.apk.kaiSoon / new eco.apk.note in KZ / RU / EN",
+      "'eco.apk.kaiSoon': { kk: " in i18n and "Нажмите «Скачать»" not in i18n and "нажмите «Скачать»" not in i18n)
+check("/kai/appk/: no download button / .apk link, «В разработке · Скоро» plaque, description kept",
+      ".apk\" download" not in appk and 'class="note warn ka-soon"' in appk and "В разработке · Скоро" in appk
+      and "Как пользоваться" in appk and "Zero-Server" in appk)
+blk = nginx[nginx.index("location ^~ /kai/appk/"):]
+blk = blk[:blk.index("location = /m ")]
+check("nginx: direct .apk under /kai/appk/ -> 403 (like /kchat/), version.json location untouched",
+      "return 403;" in blk and "Content-Disposition" not in blk and "location = /kai/appk/version.json" in nginx)
+check("CSP: the APPK page has no inline <script> / style=",
+      " style=" not in appk and not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", appk))
+
 print(f"\n{'FAILED: ' + ', '.join(fails) if fails else 'all under-revision switch checks passed'}")
 raise SystemExit(1 if fails else 0)

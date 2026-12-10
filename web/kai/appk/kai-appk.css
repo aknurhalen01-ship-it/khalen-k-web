@@ -24,3 +24,6 @@
 }
 .ka-frame p { margin: 0 0 8px; line-height: 1.55; }
 .ka-frame p:last-child { margin-bottom: 0; }
+.ka-soon { text-align: left; }
+.ka-soon p { margin: 0 0 8px; line-height: 1.55; }
+.ka-soon p:last-child { margin-bottom: 0; }
