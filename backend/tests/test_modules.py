@@ -366,7 +366,7 @@ check("«Support»: 4 items, the 4th (own compute node / LLM data center) links 
       and "LLM data center" in i18n and not re.search(r"\son[a-z]+=", items))
 check("«Support»: the one DonationAlerts link donationalerts.com/r/khalenk, new tab, noopener noreferrer",
       'href="https://www.donationalerts.com/r/khalenk" target="_blank" rel="noopener noreferrer"' in sup
-      and html.count("donationalerts.com") == 1)
+      and len(re.findall(r"""href=["'][^"']*donationalerts""", html, re.I)) == 1)   # the domain is only named in the Policy text
 check("«Support»: no third-party widget — no iframe / script / embed / object / form, no DonationAlerts in JS or CSS",
       not re.search(r"<(iframe|script|embed|object|form)\b", sup, re.I) and "donationalerts" not in web.lower()
       and "donationalerts" not in css.lower() and "<iframe" not in html.lower())
@@ -375,6 +375,17 @@ check("«Support»: the 42-VI note (voluntary help, not a payment for services) 
       and not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html)
       and "script-src 'self'" in nginx_headers and "style-src 'self'" in nginx_headers
       and "donationalerts" not in nginx_headers.lower())
+priv = html[html.index('id="doc-privacy"'):html.index('id="doc-terms"')]
+terms = html[html.index('id="doc-terms"'):html.index('id="report-dlg"')]
+check("Privacy Policy §8 (KZ / RU / EN): DonationAlerts — no widgets / trackers / scripts, nothing before a click",
+      priv.count("donationalerts.com") == 3 and "нет виджетов, трекеров и скриптов DonationAlerts" in priv
+      and "виджеттері, трекерлері мен скрипттері жоқ" in priv and "no DonationAlerts widgets, trackers or scripts" in priv)
+check("Terms §1 (KZ / RU / EN): voluntary support under 42-VI, not a payment for services, no advantage",
+      terms.count("DonationAlerts") == 3 and "не является оплатой услуг" in terms
+      and "қызметтерге ақы төлеу болып табылмайды" in terms and "not a payment for services" in terms)
+check("legal documents: the same edition v2.8-2026 (no new consent), the clarification date shown",
+      app.CONSENT_VERSION == "v2.8-2026" and html.count("уточнения от 10.12.2026") == 2
+      and html.count("clarified 10.12.2026") == 2 and html.count("нақтылаулар 10.12.2026") == 2)
 check("«Support»: the warm accent lives in app.css only", ".nav-support" in css and ".support-btn" in css)
 
 print(f"\n{'FAILED: ' + ', '.join(fails) if fails else 'all under-revision switch checks passed'}")

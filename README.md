@@ -36,6 +36,7 @@ $s=(Invoke-RestMethod https://khalen-k.com/api/status).attestation; $c=$s.commit
 | **Лента побед** | Обезличенные истории «Было → Стало»: как граждане добились ответа по существу. | ✅ лента открыта; приём новых историй на доработке (`victories_submit_disabled`) |
 | **SOS: Хвостатые** | Сигналы о животных в беде по регионам и архив фото-отчётов спасения «До → После». Контакт автора сигнала виден только во время активного сигнала и безвозвратно удаляется при закрытии. | 🛠 на доработке (`sos_disabled`): новые сигналы и подписки не принимаются; отписка по e-mail и `/stop` в Telegram работают всегда |
 | **Arnur** | Манифесты, инструкции по АППК РК и монологи автора. | ✅ работает |
+| **Поддержать проект** (`#support`) | Добровольная безвозмездная поддержка инициативы (Закон РК № 42-VI, не является оплатой услуг и не даёт преимуществ): обычная внешняя ссылка на **https://www.donationalerts.com/r/khalenk**. Средства идут на сервер и резервное хранилище, квоты Gemini, почтовый шлюз и домен, собственный вычислительный узел для локального ИИ. | ✅ работает |
 
 Режим технического обслуживания — флаг `sleep_mode` (сейчас выключен).
 
@@ -55,6 +56,9 @@ $s=(Invoke-RestMethod https://khalen-k.com/api/status).attestation; $c=$s.commit
 - **Контакты не хранятся:** контакт в SOS-сигнале удаляется при закрытии; публичные страницы и `sitemap.xml`
   отдают только закрытые отчёты, без `contact_info`.
 - Строгий CSP (`script-src 'self'`, без inline-скриптов), rate-limiting в nginx, админ-API только для администратора.
+- **Поддержка без слежки:** в разделе «Поддержать» нет виджетов, скриптов, `iframe` и трекеров DonationAlerts —
+  только внешняя ссылка с `target="_blank" rel="noopener noreferrer"`. До осознанного клика сторонний сервис не
+  получает ни IP-адрес посетителя, ни адрес страницы.
 - **Маркировка ИИ** (ст. 21 Закона РК № 230-VIII) вшита в интерфейс и в экспорт на ҚАЗ / РУС / ENG и не может
   быть удалена ответом модели.
 - **Проверяемый бэкенд:** `GET https://khalen-k.com/api/status` отдаёт коммит и SHA-256 работающих `app.py`,
@@ -137,6 +141,7 @@ the UI; every flag is public in `GET /api/status` (Passport, section 1.1).
 | **Victories feed** | Anonymised «before → after» stories of citizens who got a real answer. | ✅ feed open; new submissions under revision (`victories_submit_disabled`) |
 | **SOS: Tails** | Regional alerts about animals in trouble and an archive of rescue photo reports. The reporter's contact is visible only while the alert is active and is irreversibly deleted when it closes. | 🛠 under revision (`sos_disabled`): no new alerts or subscriptions; e-mail unsubscribe and Telegram `/stop` always work |
 | **Arnur** | Manifestos, APPK guides and the author's monologues. | ✅ live |
+| **Support the project** (`#support`) | Voluntary, gratuitous support of the initiative (RK Law No. 42-VI; not a payment for services, gives no advantage): a plain external link to **https://www.donationalerts.com/r/khalenk**. It funds the server and backup storage, Gemini quotas, the e-mail gateway and domain, and our own compute node for local AI. | ✅ live |
 
 Maintenance mode is the `sleep_mode` flag (currently off).
 
@@ -156,6 +161,9 @@ Maintenance mode is the `sleep_mode` flag (currently off).
 - **No stored contacts:** an SOS reporter's contact is deleted on closing; public pages and `sitemap.xml` show
   closed reports only, never `contact_info`.
 - Strict CSP (`script-src 'self'`, no inline scripts), nginx rate limiting, admin API for the administrator only.
+- **Support without tracking:** the «Support» section has no DonationAlerts widgets, scripts, `iframe`s or trackers —
+  only an external link with `target="_blank" rel="noopener noreferrer"`. Until a deliberate click the third-party
+  service receives neither the visitor's IP address nor the page address.
 - **AI labelling** (Art. 21 of RK Law No. 230-VIII) is hardcoded into the UI and every export in KZ / RU / EN and
   cannot be removed by the model's answer.
 - **Verifiable backend:** `GET https://khalen-k.com/api/status` returns the commit and the SHA-256 of the live
