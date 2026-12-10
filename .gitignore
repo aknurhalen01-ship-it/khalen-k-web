@@ -87,3 +87,7 @@ keystore.properties
 
 # served from the server only: carries the shared Gemini key of the Android app (format: version.example.json)
 web/kai/appk/version.json
+
+# local audit / fix reports (server details, never committed)
+*_audit.md
+*_fix_report.md
