@@ -26,8 +26,14 @@
   URL); the draft's FIRST line is the mandatory AI marking (Art. 21 of Law of the RK No. 230-VIII «On
   Artificial Intelligence»); empty «Дата / Подпись» fields are removed (filed
   electronically, signed with the EDS — Art. 93, 131 APPC RK); old product names are replaced.
-* Zero-Log: only the model name, the stage and the HTTP status are printed — never a prompt or an answer.
-  The key travels in the x-goog-api-key header, never in a URL.
+* Key pool (GEMINI_API_KEYS, else the single GEMINI_API_KEY): requests are spread round-robin over the keys.
+  429 RESOURCE_EXHAUSTED on key#i -> key#i rests KEY_COOLDOWN (60 s, the per-minute RPM / TPM window) and the run
+  starts the model chain again from the fastest model on the next key that is not resting. When every key is
+  resting there is no waiting: the run goes on down the model chain on the current key (Gemini quotas are per model,
+  so another model may still answer — exactly the single-key behaviour), and a new run starts on the key whose rest
+  ends first. 503 / network errors never put a key to rest (Google's overload, not the key's quota).
+* Zero-Log: only the model name, the key's ordinal (key#1, key#2 …), the stage and the HTTP status are printed —
+  never a prompt, an answer, a key or any part of it. The key travels in the x-goog-api-key header, never in a URL.
 * GEMINI_PROXY_URL (optional): the Gemini requests — and only they — go through this proxy.
 * The whole run stays within GEMINI_BUDGET (120 s; nginx waits 140 s on /api/lawyer/analyze-stream). If every
   model on every route failed, analyze() returns None -> an honest 503 «ai_unavailable» (nothing stored, the
@@ -36,6 +42,7 @@ import asyncio
 import json
 import os
 import re
+import threading
 import time
 from urllib.parse import quote, urlsplit
 
@@ -43,6 +50,57 @@ import httpx
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+
+
+def parse_keys(raw: str) -> list[str]:
+    """GEMINI_API_KEYS: keys separated by commas, spaces, newlines or «;» — empty items and duplicates dropped,
+    the order kept (key#1 is the first one)."""
+    return list(dict.fromkeys(k for k in re.split(r"[\s,;]+", raw or "") if k))
+
+
+# The pool. GEMINI_API_KEYS wins; without it the single GEMINI_API_KEY is the pool (full backward compatibility).
+KEYS: list[str] = parse_keys(os.environ.get("GEMINI_API_KEYS", ""))
+if KEYS:
+    API_KEY = KEYS[0]
+KEY_COOLDOWN = 60.0                     # s: a key that answered 429 rests one per-minute quota window
+_key_lock = threading.Lock()            # the pool state is shared by every request of this process
+_cooldown_until: dict[int, float] = {}  # key index -> time.monotonic() when it may be used again
+_rr_idx = 0                             # round-robin pointer
+_clock = time.monotonic                 # tests move the clock instead of waiting 60 s
+
+
+def _keys() -> list[str]:
+    """The live pool: GEMINI_API_KEYS, else [GEMINI_API_KEY] (read at call time, so a key set later still counts)."""
+    return KEYS if KEYS else ([API_KEY] if API_KEY else [])
+
+
+def keys_count() -> int:
+    return len(_keys())
+
+
+def _label(i: int) -> str:
+    return f"key#{i + 1}"                # the ordinal only — never the key or any part of it
+
+
+def _pick_key(n: int, exclude: frozenset = frozenset(), fallback: bool = True) -> int | None:
+    """The next key (round-robin) that is not resting and not in `exclude`. None of them free -> with fallback the
+    key whose rest ends first (no waiting), else None."""
+    global _rr_idx
+    with _key_lock:
+        now = _clock()
+        for step in range(n):
+            i = (_rr_idx + step) % n
+            if i not in exclude and _cooldown_until.get(i, 0.0) <= now:
+                _rr_idx = (i + 1) % n
+                return i
+        if not fallback:
+            return None
+        return min(range(n), key=lambda i: _cooldown_until.get(i, 0.0))
+
+
+def _rest(i: int) -> None:
+    with _key_lock:
+        _cooldown_until[i] = _clock() + KEY_COOLDOWN
 # The chain (December 2026, Google AI Studio; the limited 2.5 series is not used):
 #   1. gemini-3.5-flash-lite — fast and stable, the largest Free Tier quota, no «high demand» 503 (GEMINI_LITE_MODEL);
 #   2. gemini-3.5-flash      — the stable full Flash model, the reserve for long documents (GEMINI_MODEL);
@@ -304,7 +362,7 @@ def scenario_of(application: str, response: str, target: str) -> str:
 
 
 def enabled() -> bool:
-    return bool(API_KEY) and prompts() is not None
+    return bool(_keys()) and prompts() is not None
 
 
 def _user_prompt(application: str, response: str, meta: dict) -> str:
@@ -528,31 +586,38 @@ def _error_status(r: httpx.Response) -> str:
 
 
 async def _attempt(model: str, route: str | None, system: str, user_text: str, timeout: float) -> dict | None:
-    """ONE request. Returns the model's JSON or None. Zero-Log: model, route, HTTP status and Google's code name only.
+    """ONE request with the next key of the pool. Returns the model's JSON or None.
     Whether a failure is worth a repeat is decided in _try()."""
-    obj, _ = await _try(model, route, system, user_text, timeout)
+    keys = _keys()
+    if not keys:
+        return None
+    i = _pick_key(len(keys))
+    obj, _, _ = await _try(model, route, system, user_text, timeout, keys[i], i)
     return obj
 
 
-async def _try(model: str, route: str | None, system: str, user_text: str, timeout: float) -> tuple[dict | None, bool]:
-    """ONE request -> (the model's JSON or None, retryable). retryable = True only for a transient failure worth
-    one more attempt of the same model: 503 UNAVAILABLE or a network error that is NOT a timeout. A timeout, 429,
-    any other status and an unusable answer are final for this model."""
+async def _try(model: str, route: str | None, system: str, user_text: str, timeout: float,
+               key: str, key_idx: int) -> tuple[dict | None, bool, int]:
+    """ONE request -> (the model's JSON or None, retryable, HTTP status or 0 for a network error / timeout).
+    retryable = True only for a transient failure worth one more attempt of the same model: 503 UNAVAILABLE or a
+    network error that is NOT a timeout. A timeout, 429, any other status and an unusable answer are final for this
+    model. Zero-Log: model, key ordinal, route, HTTP status and Google's code name only."""
     via = "warp" if route else DIRECT
+    kl = _label(key_idx)
     try:
         async with _client(timeout, route) as client:
             r = await client.post(API.format(model=model), json=_payload(system, user_text, model),
-                                  headers={"x-goog-api-key": API_KEY, "Content-Type": "application/json"})
+                                  headers={"x-goog-api-key": key, "Content-Type": "application/json"})
     except httpx.TimeoutException as e:           # the model is too slow: another try would eat the budget
-        print("gemini:", model, via, "error", type(e).__name__, flush=True)
-        return None, False
+        print("gemini:", model, kl, via, "error", type(e).__name__, flush=True)
+        return None, False, 0
     except httpx.HTTPError as e:                   # connect / proxy (WARP) / protocol failure: transient
-        print("gemini:", model, via, "error", type(e).__name__, flush=True)
-        return None, True
+        print("gemini:", model, kl, via, "error", type(e).__name__, flush=True)
+        return None, True, 0
     if r.status_code != 200:
-        print("gemini:", model, via, r.status_code, _error_status(r), flush=True)
-        return None, r.status_code in RETRY_STATUSES
-    print("gemini:", model, via, r.status_code, flush=True)
+        print("gemini:", model, kl, via, r.status_code, _error_status(r), flush=True)
+        return None, r.status_code in RETRY_STATUSES, r.status_code
+    print("gemini:", model, kl, via, r.status_code, flush=True)
     if r.status_code == 200:
         try:
             cand = (r.json().get("candidates") or [{}])[0]
@@ -561,30 +626,54 @@ async def _try(model: str, route: str | None, system: str, user_text: str, timeo
         text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []) if isinstance(p, dict))
         obj = _parse_json(text)
         if obj is not None and _valid_result(obj):
-            return obj, False
-        print("gemini:", model, via, "invalid JSON answer", flush=True)
-    return None, False
+            return obj, False, 200
+        print("gemini:", model, kl, via, "invalid JSON answer", flush=True)
+    return None, False, 200
 
 
 async def _generate(system: str, user_text: str, deadline: float) -> tuple[str, dict] | None:
-    """The model chain through the single route. Per model: one attempt, plus ONE repeat after RETRY_PAUSE when the
-    failure was transient (503 / a network error) and the budget still has room; 429, a timeout or an unusable
-    answer -> the next model at once. Returns (model, json) or None (every model failed or the budget is used up)."""
-    for model in MODELS:
-        for route in routes():
-            for attempt in (1, 2):
-                left = deadline - time.monotonic()
-                if left < 3:                               # the whole run must fit nginx's proxy_read_timeout
-                    print("gemini: time budget used up", flush=True)
-                    return None
-                res, retryable = await _try(model, route, system, user_text, min(TIMEOUT, left))
-                if res is not None:
-                    return model, res
-                if attempt == 2 or not retryable or deadline - time.monotonic() - RETRY_PAUSE < 3:
+    """The model chain through the single route, on a key of the pool. Per model: one attempt, plus ONE repeat after
+    RETRY_PAUSE when the failure was transient (503 / a network error) and the budget still has room; a timeout or an
+    unusable answer -> the next model at once. 429 RESOURCE_EXHAUSTED -> this key rests KEY_COOLDOWN; if another key
+    is free, the chain starts again from the first (fastest) model on it, else it goes on with the next model on this
+    key (no waiting). Returns (model, json) or None (every model failed or the budget is used up)."""
+    keys = _keys()
+    if not keys:
+        return None
+    k = _pick_key(len(keys))
+    if _cooldown_until.get(k, 0.0) > _clock():
+        print("gemini: every key is resting, trying", _label(k), flush=True)
+    spent: set[int] = set()                                # keys that answered 429 in THIS run
+    while True:
+        switch_to = None
+        for model in MODELS:
+            for route in routes():
+                for attempt in (1, 2):
+                    left = deadline - time.monotonic()
+                    if left < 3:                           # the whole run must fit nginx's proxy_read_timeout
+                        print("gemini: time budget used up", flush=True)
+                        return None
+                    res, retryable, status = await _try(model, route, system, user_text, min(TIMEOUT, left), keys[k], k)
+                    if res is not None:
+                        return model, res
+                    if status == 429:
+                        _rest(k)
+                        spent.add(k)
+                        switch_to = _pick_key(len(keys), frozenset(spent), fallback=False)
+                        if switch_to is not None:
+                            print("gemini:", _label(k), "resting", int(KEY_COOLDOWN), "s ->", _label(switch_to), flush=True)
+                        break                              # 429 is never repeated
+                    if attempt == 2 or not retryable or deadline - time.monotonic() - RETRY_PAUSE < 3:
+                        break
+                    print("gemini:", model, _label(k), "retry after", RETRY_PAUSE, "s", flush=True)
+                    await asyncio.sleep(RETRY_PAUSE)
+                if switch_to is not None:
                     break
-                print("gemini:", model, "retry after", RETRY_PAUSE, "s", flush=True)
-                await asyncio.sleep(RETRY_PAUSE)
-    return None
+            if switch_to is not None:
+                break
+        if switch_to is None:
+            return None
+        k = switch_to                                      # a fresh key: the chain again from the fastest model
 
 
 async def _no_step(_step: str, _status: str) -> None:

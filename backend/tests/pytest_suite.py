@@ -202,3 +202,86 @@ def test_gemini_retry_policy():
         assert asyncio.run(gemini._generate("sys", "user", time.monotonic() + 4.0)) is None and len(calls) == 1
     finally:
         gemini.MODELS, gemini._transport, gemini.API_KEY = saved
+
+
+def test_gemini_key_pool_rotation_and_cooldown():
+    """GEMINI_API_KEYS pool: 429 RESOURCE_EXHAUSTED on key#1 -> key#1 rests 60 s and the SAME run goes on at once on
+    key#2 from the first (fastest) model; while key#1 rests every new run goes straight to key#2; after 60 s key#1 is
+    back in the round-robin; 503 never puts a key to rest; when every key rests there is no waiting — the chain goes
+    on with the next model; the logs carry only key#1 / key#2, never a key or any part of it."""
+    import asyncio
+    import contextlib
+    import io
+    import time
+
+    import httpx
+
+    import gemini
+
+    k1, k2 = "AIzaSyTEST-pool-key-one-1111111111", "AQ.TEST-pool-key-two-2222222222"
+    assert gemini.parse_keys(f" {k1}, {k2};{k1} ;; \n") == [k1, k2]           # separators, blanks, duplicates
+    assert gemini.KEY_COOLDOWN == 60.0
+    ok = {"status": "out_of_scope", "area": "tax"}
+    m0, m1 = "model-lite", "model-flash"
+    plan: dict[str, list] = {}
+    calls, sleeps = [], []
+    now = [1000.0]
+
+    def handler(request):
+        key = request.headers["x-goog-api-key"]
+        model = request.url.path.rsplit("/", 1)[1].split(":")[0]
+        who = {k1: "key#1", k2: "key#2"}[key]
+        calls.append((model, who))
+        what = plan[who].pop(0) if plan.get(who) else "ok"
+        if what == "ok":
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(ok)}]}}]})
+        return httpx.Response(what, json={"error": {"status": {429: "RESOURCE_EXHAUSTED", 503: "UNAVAILABLE"}[what]}})
+
+    async def fake_sleep(sec):
+        sleeps.append(sec)
+
+    saved = (gemini.KEYS, gemini.MODELS, gemini._transport, gemini.asyncio.sleep, gemini._clock,
+             dict(gemini._cooldown_until), gemini._rr_idx)
+    gemini.KEYS, gemini.MODELS, gemini._transport = [k1, k2], [m0, m1], httpx.MockTransport(handler)
+    gemini.asyncio.sleep, gemini._clock = fake_sleep, (lambda: now[0])
+    gemini._cooldown_until.clear()
+    gemini._rr_idx = 0
+    log = io.StringIO()
+
+    def run():
+        calls.clear(); sleeps.clear()
+        with contextlib.redirect_stdout(log):
+            return asyncio.run(gemini._generate("sys", "user", time.monotonic() + gemini.BUDGET))
+
+    try:
+        assert gemini.keys_count() == 2
+        # 1. 429 on key#1 -> at once (no pause) the same run on key#2, from the first model, and it succeeds
+        plan["key#1"] = [429]
+        assert run() == (m0, ok) and calls == [(m0, "key#1"), (m0, "key#2")] and sleeps == []
+        assert gemini._cooldown_until[0] == now[0] + 60.0
+        # 2. during the 60 s every new run goes straight to key#2 (round-robin would otherwise alternate)
+        for _ in range(3):
+            now[0] += 15
+            assert run() == (m0, ok) and calls == [(m0, "key#2")]
+        # 3. after 60 s key#1 is back: the round-robin uses both keys again
+        now[0] += 16                                                       # 1061 > 1060
+        seen = {run() and calls[0][1] for _ in range(2)}
+        assert seen == {"key#1", "key#2"}
+        # 503 never puts a key to rest (Google's overload, not the key's quota): one repeat on the same key
+        gemini._rr_idx = 0
+        plan["key#1"] = [503]
+        assert run() == (m0, ok) and calls == [(m0, "key#1"), (m0, "key#1")] and sleeps == [1.5]
+        assert gemini._cooldown_until.get(0, 0) <= now[0]
+        # every key rests: no waiting, the chain goes on with the next model on the current key
+        gemini._rr_idx = 0
+        plan["key#1"], plan["key#2"] = [429], [429]
+        assert run() == (m1, ok) and calls == [(m0, "key#1"), (m0, "key#2"), (m1, "key#2")] and sleeps == []
+        # 4. Zero-Log: ordinals only — no key, no prefix, no suffix
+        text = log.getvalue()
+        assert "key#1" in text and "key#2" in text and "resting 60 s -> key#2" in text
+        for k in (k1, k2):
+            assert k not in text and k[:8] not in text and k[-8:] not in text
+    finally:
+        (gemini.KEYS, gemini.MODELS, gemini._transport, gemini.asyncio.sleep, gemini._clock, cd, gemini._rr_idx) = saved
+        gemini._cooldown_until.clear()
+        gemini._cooldown_until.update(cd)

@@ -305,6 +305,8 @@ check("…the AI marking (Art. 21, Law No. 230-VIII) is the first line of the dr
 check("response returns the sanitized texts for the UI", "[ИИН_СКРЫТО]" in d["sanitized_application"], d["sanitized_application"][:200])
 cfg = call("GET", "/api/lawyer/config")[1]
 check("/api/lawyer/config: ai = true with the model list", cfg["ai"] is True and cfg["models"] == gemini.MODELS, cfg)
+check("/api/lawyer/config: keys_count = the pool size, never a key or any part of it",
+      cfg.get("keys_count") == 1 and gemini.API_KEY not in json.dumps(cfg) and gemini.API_KEY[:6] not in json.dumps(cfg), cfg)
 
 # the model chain: 503 -> ONE repeat of the same model, then the next; 429 / timeout / invalid answer -> the next at once
 gemini.RETRY_PAUSE = 0.01                 # the real pause (1.5 s) is not needed to check the order of the calls

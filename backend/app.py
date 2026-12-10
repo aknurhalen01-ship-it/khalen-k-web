@@ -1498,8 +1498,9 @@ def save_legal_doc(user_id: int, title: str, authority: str, target: str, applic
 
 @app.get("/api/lawyer/config")
 def lawyer_config():
+    # keys_count: how many Gemini keys are in the pool — the number only, never a key or any part of it
     return {"ai": gemini.enabled(), "models": gemini.MODELS if gemini.enabled() else [], "keep": LEGAL_DOCS_KEEP,
-            "smas_disabled": smas_disabled()}
+            "smas_disabled": smas_disabled(), "keys_count": gemini.keys_count()}
 
 
 @app.post("/api/lawyer/analyze")
