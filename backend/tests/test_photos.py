@@ -21,6 +21,7 @@ import mailer  # noqa: E402
 import photos  # noqa: E402
 
 app._init_db()
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 fails = []
 PHOTO_DIR = photos.PHOTO_DIR
 SENT = []

@@ -42,6 +42,7 @@ async function api(path, opts = {}) {
   // compliance gate: the server refuses everything functional until the current documents are accepted
   if (res.status === 403 && data && data.code === 'consent_required' && user) { user.consent_current = false; renderUser(); }
   if (res.status === 403 && data && data.code === 'smas_disabled') { smasOff = true; applySmas(); }   // switched off meanwhile
+  moduleRefused(res.status, data);
   return { ok: res.ok, status: res.status, data };
 }
 
@@ -50,10 +51,19 @@ async function api(path, opts = {}) {
    the maintenance stub for everyone else, a banner and the switch for khalen. */
 let sleepOn = false;
 let smasOff = true;          // SMAS claims «under revision» (server default); the administrator is never blocked
+let sosOff = true;           // «SOS: Хвостатые» «under revision»: no new alerts / reports / subscriptions (server default)
+let victOff = true;          // «Лента побед»: new stories closed (moderation); the feed stays readable
 let statusKnown = false;
 // «SOS: Хвостатые» works 24/7: during sleep mode these views stay open for everyone (the server keeps
-// every SOS endpoint, sign-in, consent and contact verification open too); the rest shows the stub
-const SLEEP_OPEN_VIEWS = ['sos', 'account'];
+// every SOS endpoint, sign-in, consent and contact verification open too); the rest shows the stub.
+// While SOS is «under revision» the server closes it during sleep as well — only the account page stays open.
+const sleepOpenViews = () => (sosOff ? ['account'] : ['sos', 'account']);
+// a 403 from a module that was switched to «under revision» meanwhile: mirror it at once
+function moduleRefused(status, data) {
+  if (status !== 403 || !data) return;
+  if (data.code === 'sos_disabled') { sosOff = true; applyModules(); }
+  if (data.code === 'victories_submit_disabled') { victOff = true; applyModules(); }
+}
 const currentView = () => {
   const v = routeKey();
   return VIEWS.includes(v) ? v : (/^arnur-post-\d+$/.test(v) ? 'arnur' : (/^victory-\d+$/.test(v) ? 'feed'
@@ -108,16 +118,19 @@ function parseSosRoute(hash) {
 }
 function applySleep() {
   const admin = !!(user && user.is_admin);
-  const blocked = sleepOn && !admin && !SLEEP_OPEN_VIEWS.includes(currentView());
+  const blocked = sleepOn && !admin && !sleepOpenViews().includes(currentView());
   document.body.classList.toggle('asleep', blocked);
   document.body.classList.toggle('asleep-open', sleepOn && !admin && !blocked);
-  $('#sleep-sos-banner').hidden = !(sleepOn && !admin && !blocked);
+  // «SOS works around the clock» only while SOS really is open (not «under revision»)
+  $('#sleep-sos-banner').hidden = !(sleepOn && !admin && !blocked && !sosOff);
+  $('#maint-sos').hidden = sosOff;
   $('#maintenance').hidden = !blocked;
   $('#sleep-banner').hidden = !(sleepOn && admin);
   $('#sleep-toggle').checked = sleepOn;
   $('#sleep-dot').className = 'dot ' + (sleepOn ? 'sleep' : 'ok');
   $('#sleep-status').textContent = t(sleepOn ? 'sleep.on' : 'sleep.off');
   applySmas();
+  applyModules();
   if (statusKnown && authKnown) document.body.classList.remove('booting');
 }
 /* «What are we preparing»: while SMAS claims are under revision, ordinary users see the option disabled with a
@@ -135,11 +148,37 @@ function applySmas() {
   $('#smas-dot').className = 'dot ' + (smasOff ? 'sleep' : 'ok');
   $('#smas-status').textContent = t(smasOff ? 'smas.on' : 'smas.off');
 }
+/* «SOS: Хвостатые» and the «Лента побед» submissions «under revision» (ME switches): ordinary users see a
+   «В доработке / Пысықталуда / Under revision» badge and note instead of the forms; the published alerts, the
+   rescue archive and the victories stay readable. The server refuses anyway (403 «sos_disabled» /
+   «victories_submit_disabled»); the administrator keeps everything for tests. */
+const sosBlocked = () => sosOff && !(user && user.is_admin);
+const victBlocked = () => victOff && !(user && user.is_admin);
+function applyModules() {
+  const sos = sosBlocked(), vict = victBlocked();
+  $$('[data-wip="sos"]').forEach((el) => { el.hidden = !sosOff; });
+  const eco = $('#eco-sos-text');
+  eco.dataset.i18n = sosOff ? 'eco.sos.short' : 'eco.sos.text';     // no «24/7» while under revision
+  eco.textContent = t(eco.dataset.i18n);
+  $('#sos-paused').hidden = !sos;
+  $('#sos-new').hidden = sos;
+  $('#sos-sub').hidden = sos;
+  $('#share-closed').hidden = !vict;
+  if (vict) { $('#share-guest').hidden = true; $('#share-form').hidden = true; }
+  else { $('#share-guest').hidden = !!user; $('#share-form').hidden = !user; }
+  for (const [id, on] of [['sos-mode', sosOff], ['vict-mode', victOff]]) {
+    $(`#${id}-toggle`).checked = on;
+    $(`#${id}-dot`).className = 'dot ' + (on ? 'sleep' : 'ok');
+    $(`#${id}-status`).textContent = t((id === 'sos-mode' ? 'sosMode.' : 'victMode.') + (on ? 'on' : 'off'));
+  }
+}
 async function loadStatus() {
   try {
     const r = await api('status');
     sleepOn = !!(r.ok && r.data.sleep);
     if (r.ok) smasOff = r.data.smas_disabled !== false;
+    if (r.ok) sosOff = r.data.sos_disabled !== false;
+    if (r.ok) victOff = r.data.victories_submit_disabled !== false;
   } catch (_) { /* offline: keep the last known state */ }
   statusKnown = true;
   applySleep();
@@ -686,6 +725,7 @@ function renderUser() {
   $('#share-form').hidden = !user;
   $('#sos-new-guest').hidden = !!user;
   $('#sos-form').hidden = !user;
+  applyModules();
   $('#cabinet').hidden = !user;
   if (typeof renderSupportBadge === 'function') renderSupportBadge();
   syncAppBridge();                                 // personal Android app: sign-in / sign-out of khalen
@@ -909,6 +949,27 @@ $('#smas-toggle').addEventListener('change', async (e) => {
     applySmas();
   }
 });
+
+// «Temporarily disable „SOS: Хвостатые“» and «Close new stories to the Victory feed» switches in «ME»
+for (const [id, path, key, prefix] of [['sos-mode', 'admin/sos-mode', 'sos_disabled', 'sosMode.'],
+  ['vict-mode', 'admin/victories-mode', 'victories_submit_disabled', 'victMode.']]) {
+  $(`#${id}-toggle`).addEventListener('change', async (e) => {
+    const want = e.target.checked;
+    e.target.disabled = true;
+    try {
+      const r = await postJson(path, { disabled: want });
+      if (!r.ok) { toast(apiError(r)); return; }
+      const on = !!r.data[key];
+      if (id === 'sos-mode') sosOff = on; else victOff = on;
+      toast(t(prefix + (on ? 'toastOn' : 'toastOff')));
+    } catch (_) {
+      toast(t('err.network'));
+    } finally {
+      e.target.disabled = false;
+      applySleep();
+    }
+  });
+}
 
 // administrator sign-in on the maintenance stub
 $('#maint-form').addEventListener('submit', async (e) => {
@@ -1731,6 +1792,7 @@ async function runAnalysis(payload, d) {
   updateAnalyzeButton();
   if (out && out.ok && out.event === 'error') {
     if (out.data.code === 'ai_unavailable') { renderAiUnavailable(payload, d); return; }   // no substitute text
+    if (out.data.code === 'smas_disabled') { smasOff = true; applySmas(); }   // switched on while the run waited
     $('#law-wizard').hidden = false;
     msg.textContent = out.data.message || t('err.network');
     return;
@@ -1788,6 +1850,14 @@ $('#analyze').addEventListener('click', async () => {
   const text = final.resp.length >= 30 ? final.resp : '';
   if (!text && final.app.length < 30) { msg.textContent = t('law.needEither'); return; }
   msg.textContent = '';
+  // SMAS «under revision»: whatever the select says (even an option re-valued through DevTools) — never sent
+  if ($('#d-target').value === 'smas' && smasOff && !(user && user.is_admin)) {
+    $('#d-target').value = 'complaint';
+    applySmas();
+    msg.textContent = t('smas.unavailable');
+    toast(t('smas.unavailable'));
+    return;
+  }
   const d = {
     organ: PII.clean($('#d-organ').value.trim(), own).text,
     appeal: $('#d-appeal').value,
@@ -1953,6 +2023,7 @@ async function loadFeed() {
 $('#share-consent').addEventListener('change', (e) => { $('#share-submit').disabled = !e.target.checked; });
 $('#share-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (victBlocked()) { toast(t('share.closed')); applyModules(); return; }
   const msg = $('#share-msg');
   msg.className = 'msg';
   if (!$('#share-consent').checked) { msg.textContent = t('share.needConsent'); return; }
@@ -2039,6 +2110,7 @@ function renderSosStatic() {
   if (cat) $('#sos-category').value = cat;
   $('#sos-new-guest').hidden = !!user;
   $('#sos-form').hidden = !user;
+  applyModules();
   $$('#sos-sub .seg button').forEach((b) => b.classList.toggle('active', b.dataset.sub === sosSubTab));
   $('#sos-sub-form').hidden = sosSubTab !== 'email';
   renderTelegramTab();
@@ -2462,6 +2534,7 @@ $('#sos-sub-consent').addEventListener('change', (e) => { $('#sos-sub-submit').d
 $$('#sos-sub .seg button').forEach((b) => b.addEventListener('click', () => { sosSubTab = b.dataset.sub; renderSosStatic(); }));
 $('#sos-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (sosBlocked()) { toast(t('sos.paused')); applyModules(); return; }
   const msg = $('#sos-msg');
   msg.className = 'msg';
   if (!sosRegion) { msg.textContent = t('sos.needRegion'); return; }
@@ -2490,6 +2563,7 @@ $('#sos-form').addEventListener('submit', async (e) => {
 });
 $('#sos-sub-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (sosBlocked()) { toast(t('sos.paused')); applyModules(); return; }
   const msg = $('#sos-sub-msg');
   msg.className = 'msg';
   if (!sosRegion) { msg.textContent = t('sos.needRegion'); return; }

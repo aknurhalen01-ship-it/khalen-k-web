@@ -34,6 +34,7 @@ import mailer  # noqa: E402
 from messages import MESSAGES  # noqa: E402
 
 app._init_db()
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 fails = []
 MAILS, TG = [], []
 
@@ -137,6 +138,7 @@ with app.db() as c:                       # the administrator (as /root/set-admi
                          (bcrypt.hashpw(b"Admin-pass-123", bcrypt.gensalt(4)).decode(), app._today(),
                           app._iso(app._utcnow()))).lastrowid
 app._init_db()
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 t_admin = app._issue_token(app.Response(), admin_id)
 
 # ---------------------------------------------------------------- 1. no account without a confirmed contact

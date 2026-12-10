@@ -500,6 +500,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lc ON users(username_lc)")
     wipe_closed_contacts(conn)                       # rows closed before contacts were wiped on closing
     conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('sleep_mode', '0')")
+    # «under revision» switches (ME): ON by default — only the administrator uses these modules until switched off
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('smas_disabled', '1')")
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('sos_disabled', '1')")
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('victories_submit_disabled', '1')")
     # admin rights belong to the «khalen» login only — anything else is demoted on every start
     conn.execute("UPDATE users SET is_admin = CASE WHEN username_lc = ? THEN 1 ELSE 0 END", (ADMIN_LOGIN,))
     conn.execute("UPDATE users SET contact_verified = 1 WHERE username_lc = ?", (ADMIN_LOGIN,))   # khalen: verified
@@ -607,12 +611,58 @@ def set_smas_disabled(disabled: bool) -> None:
                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", ("1" if disabled else "0",))
 
 
+def sos_disabled() -> bool:
+    """«SOS: Paws» is «under revision»: new alerts, photo reports and new subscriptions (site and Telegram bot)
+    are for the administrator only; the feeds stay readable and unsubscribing always works.
+    DEFAULT = disabled (no row in settings -> True); the switch in the admin panel ME stores '0' / '1'."""
+    with db() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'sos_disabled'").fetchone()
+    return row is None or row["value"] != "0"
+
+
+def set_sos_disabled(disabled: bool) -> None:
+    with db() as conn:
+        conn.execute("INSERT INTO settings (key, value) VALUES ('sos_disabled', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", ("1" if disabled else "0",))
+
+
+def victories_submit_disabled() -> bool:
+    """«Victory feed»: taking new stories from users is closed (moderation / under revision); the feed itself stays
+    open for reading and the administrator can still publish. DEFAULT = closed (no row -> True); ME stores '0' / '1'."""
+    with db() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'victories_submit_disabled'").fetchone()
+    return row is None or row["value"] != "0"
+
+
+def set_victories_submit_disabled(disabled: bool) -> None:
+    with db() as conn:
+        conn.execute("INSERT INTO settings (key, value) VALUES ('victories_submit_disabled', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", ("1" if disabled else "0",))
+
+
+def sos_guard(user) -> None:
+    """403 «sos_disabled» for everyone except the administrator while «SOS: Paws» is under revision."""
+    if not is_admin_row(user) and sos_disabled():
+        raise CodedError(403, "sos_disabled", tr("sos_disabled"))
+
+
+# while «SOS: Paws» is under revision, these leave the sleep-mode allow-list (they are open during sleep only so
+# that SOS can work 24/7); unsubscribing and the Telegram webhook (/stop) stay open in any case
+SOS_SLEEP_PATHS = {"/api/sos", "/api/geo/detect", "/api/register", "/api/register/confirm", "/api/register/status",
+                   "/api/consent"}
+SOS_SLEEP_PREFIXES = ("/api/sos/", "/api/me/verify/")
+ALWAYS_OPEN_PATHS = {"/api/sos/unsubscribe", "/api/telegram/webhook"}
+
+
 def _sleep_gate(request: Request) -> bool:
     """True if this request must be refused because the platform sleeps."""
     path = request.url.path
-    if (not path.startswith("/api/") or path in SLEEP_OPEN_PATHS or path.startswith(SLEEP_OPEN_PREFIXES)
-            or not sleep_enabled()):
+    if not path.startswith("/api/") or path in ALWAYS_OPEN_PATHS or not sleep_enabled():
         return False
+    if path in SLEEP_OPEN_PATHS or path.startswith(SLEEP_OPEN_PREFIXES):
+        sos_only = path in SOS_SLEEP_PATHS or path.startswith(SOS_SLEEP_PREFIXES)
+        if not (sos_only and sos_disabled()):
+            return False
     return not is_admin_row(optional_user(request))
 
 
@@ -1472,21 +1522,28 @@ async def lawyer_analyze(body: AnalyzeIn, user: sqlite3.Row = Depends(lawyer_use
     archive and the daily limit is NOT charged. The daily limit itself -> HTTP 429 «ai_limit», also uncharged."""
     prep = _analyze_prepare(body, user)
     status, payload = await _analyze_run(prep, user, LANG.get())
+    if status == 403:
+        return JSONResponse({"detail": payload["message"], "code": payload["code"]}, status_code=403)
     if status == 503:
         return JSONResponse({"detail": "ai_unavailable", "code": "ai_unavailable", "message": payload["message"]},
                             status_code=503, headers={"Retry-After": "90", "Cache-Control": "no-store"})
     return payload
 
 
+def _smas_guard(target: str, user: sqlite3.Row) -> None:
+    if target == "smas" and not is_admin_row(user) and smas_disabled():
+        raise CodedError(403, "smas_disabled", tr("smas_disabled"))
+
+
 def _analyze_prepare(body: AnalyzeIn, user: sqlite3.Row) -> dict:
     """Server-side Zero-PII pass + the checks that end the request BEFORE any AI call (plain JSON errors, also for
     the stream: 400 «law_need_text», 429 «ai_limit» — nothing charged, nothing stored)."""
-    application, response = _clean(body.application), _clean(body.response)
     target = body.target_type if body.target_type in ("complaint", "smas", "application") else "complaint"
-    # SMAS claims «under revision»: refused BEFORE any AI call (nothing charged, nothing stored); the administrator
-    # keeps generating them; the eOtinish complaint and the first application are not affected
-    if target == "smas" and not is_admin_row(user) and smas_disabled():
-        raise CodedError(403, "smas_disabled", tr("smas_disabled"))
+    # SMAS claims «under revision»: refused FIRST — before the shredder, the daily-limit lookup and any AI call
+    # (nothing charged, nothing stored); the administrator keeps generating them; the eOtinish complaint and the
+    # first application are not affected. _analyze_run() checks it once more right before Gemini.
+    _smas_guard(target, user)
+    application, response = _clean(body.application), _clean(body.response)
     # three scenarios: both documents (cross-check), the response only (subject restored from it), or a
     # document from scratch from the described situation (no response yet) — at least one text is needed
     if len(response) < 30 and len(application) < 30:
@@ -1517,6 +1574,11 @@ async def _analyze_run(prep: dict, user: sqlite3.Row, lang: str, emit=_no_event)
     async def step(name: str, status: str) -> None:
         await emit("step", {"step": name, "status": status})
 
+    # second line of defence (the switch may have been turned on while the request waited): no SMAS generation
+    # for an ordinary user, whatever reached this point — nothing charged, nothing stored, no AI call
+    if target == "smas" and not is_admin_row(user) and smas_disabled():
+        print("lawyer: smas_disabled", flush=True)
+        return 403, {"code": "smas_disabled", "message": tr("smas_disabled")}
     await step("sanitize", "done")              # the server's own Zero-PII pass (_analyze_prepare) is finished
 
     def charge() -> int:
@@ -1589,7 +1651,9 @@ async def lawyer_analyze_stream(body: AnalyzeIn, user: sqlite3.Row = Depends(law
         LANG.set(lang)
         try:
             status, payload = await _analyze_run(prep, user, lang, emit)
-            if status == 503:
+            if status == 403:
+                await emit("error", {"code": payload["code"], "message": payload["message"]})
+            elif status == 503:
                 await emit("error", {"code": "ai_unavailable", "message": payload["message"]})
             else:
                 await emit("result", payload)
@@ -1703,6 +1767,8 @@ def list_victories(limit: int = 50):
 
 @app.post("/api/victories", status_code=201)
 def add_victory(item: VictoryIn, user: sqlite3.Row = Depends(active_user)):
+    if not is_admin_row(user) and victories_submit_disabled():      # closed for moderation: the administrator only
+        raise CodedError(403, "victories_submit_disabled", tr("victories_submit_disabled"))
     if item.consent is not True:
         raise HTTPException(400, tr("victory_consent"))
     tags = list(dict.fromkeys(t for t in item.tags if t in VICTORY_TAGS))[:4]
@@ -2220,7 +2286,8 @@ def appk_version():
 @app.get("/api/status")
 def platform_status():
     """Public: lets the page decide whether to show the maintenance stub; plus the code attestation."""
-    return {"sleep": sleep_enabled(), "smas_disabled": smas_disabled(), "attestation": attestation()}
+    return {"sleep": sleep_enabled(), "smas_disabled": smas_disabled(), "sos_disabled": sos_disabled(),
+            "victories_submit_disabled": victories_submit_disabled(), "attestation": attestation()}
 
 
 class SleepIn(BaseModel):
@@ -2236,6 +2303,24 @@ def admin_smas_mode(body: SmasIn, _admin: sqlite3.Row = Depends(admin_user)):
     """ME: «Temporarily disable SMAS claim generation» (for everyone except the administrator)."""
     set_smas_disabled(body.disabled)
     return {"smas_disabled": smas_disabled()}
+
+
+class SosModeIn(BaseModel):
+    disabled: bool
+
+
+@app.post("/api/admin/sos-mode")
+def admin_sos_mode(body: SosModeIn, _admin: sqlite3.Row = Depends(admin_user)):
+    """ME: «Temporarily disable the „SOS: Paws“ module (under revision)» — for everyone except the administrator."""
+    set_sos_disabled(body.disabled)
+    return {"sos_disabled": sos_disabled()}
+
+
+@app.post("/api/admin/victories-mode")
+def admin_victories_mode(body: SosModeIn, _admin: sqlite3.Row = Depends(admin_user)):
+    """ME: «Close new stories to the Victory feed» — the feed stays readable; the administrator can still publish."""
+    set_victories_submit_disabled(body.disabled)
+    return {"victories_submit_disabled": victories_submit_disabled()}
 
 
 @app.post("/api/admin/sleep-mode")
@@ -2759,6 +2844,11 @@ class _TgStore:
     """Subscriptions of Telegram chats (channel='telegram', destination=str(chat_id), is_verified=1)."""
 
     @staticmethod
+    def sos_paused() -> bool:
+        """«SOS: Paws» under revision: the bot takes no new subscriptions (/stop keeps working)."""
+        return sos_disabled()
+
+    @staticmethod
     def subscribe(chat_id: str, region: str, lang: str) -> None:
         with db() as conn:
             # one self-made subscription per chat: choosing a region replaces the previous one
@@ -2819,7 +2909,8 @@ async def telegram_webhook(request: Request, background: BackgroundTasks):
 def sos_config():
     return {"regions": regions_list(), "categories": list(SOS_CATEGORIES),
             "email": mailer.enabled(), "telegram": bool(TELEGRAM_BOT_TOKEN),
-            "telegram_bot": TELEGRAM_BOT_USERNAME if TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET else ""}
+            "telegram_bot": TELEGRAM_BOT_USERNAME if TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET else "",
+            "sos_disabled": sos_disabled()}
 
 
 @app.get("/api/sos/{alert_id:int}")
@@ -2879,6 +2970,7 @@ class SosIn(BaseModel):
 
 @app.post("/api/sos", status_code=201)
 def sos_create(item: SosIn, background: BackgroundTasks, user: sqlite3.Row = Depends(active_user)):
+    sos_guard(user)                                   # «under revision»: the administrator only
     if item.consent is not True:
         raise HTTPException(400, tr("sos_consent"))
     if item.region not in REGIONS:
@@ -2918,7 +3010,8 @@ def sos_create(item: SosIn, background: BackgroundTasks, user: sqlite3.Row = Dep
             conn.execute("UPDATE sos_alerts SET photos_json = ? WHERE id = ?", (json.dumps(names), alert_id))
     with db() as conn:
         row = conn.execute("SELECT * FROM sos_alerts WHERE id = ?", (alert_id,)).fetchone()
-    background.add_task(broadcast_alert, alert_id)        # published even if e-mail is not configured
+    if not sos_disabled():           # «under revision»: the administrator's test alerts are not mailed to volunteers
+        background.add_task(broadcast_alert, alert_id)    # published even if e-mail is not configured
     return _public_alert(row, user)
 
 
@@ -2976,6 +3069,7 @@ def sos_report(alert_id: int, item: ReportIn, user: sqlite3.Row = Depends(active
     """Close an alert with a «rescue photo report»: 1–2 photos of the result (EXIF wiped, re-encoded)
     + a short text (≥ 10 characters, names/IINs/phones removed). The author's contact is WIPED from the
     database and the record joins the permanent rescue archive."""
+    sos_guard(user)                                   # «under revision»: the administrator only
     if not is_closer(user):                           # only registry volunteers / shelters (or khalen)
         raise CodedError(403, "volunteer_required", tr("sos_volunteer_only"))
     if not item.photos:
@@ -3035,6 +3129,7 @@ class SubscribeIn(BaseModel):
 async def sos_subscribe(body: SubscribeIn, request: Request):
     """E-mail subscription with double opt-in. The answer is the same whether the address is new,
     pending or already confirmed, so it cannot be used to probe who is subscribed."""
+    sos_guard(optional_user(request))                 # «under revision»: no new subscriptions (except the admin)
     if body.consent is not True:
         raise HTTPException(400, tr("sos_consent"))
     if body.region not in REGIONS:
@@ -3077,6 +3172,8 @@ async def sos_subscribe(body: SubscribeIn, request: Request):
 
 @app.get("/api/sos/verify")
 def sos_verify(token: str = ""):
+    if sos_disabled():               # «under revision»: a pending subscription is not activated (the link stays valid)
+        return RedirectResponse("/?sos=paused#sos", status_code=303)
     where, args = _expired_pending_sql(_utcnow())
     with db() as conn:
         # the link works only within its lifetime (48 h self-subscription / 7 days invitation), even before cleanup ran

@@ -47,6 +47,7 @@ _MAP = {("khalen-backend.service",): ("deploy", "systemd", "khalen-backend.servi
         ("nginx-ratelimit.conf",): ("deploy", "nginx", "conf.d", "khalen-ratelimit.conf"),
         ("nginx", "khalen-k.conf"): ("deploy", "nginx", "sites-available", "khalen-k")}
 app._init_db()
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 fails = []
 MAILS = []
 mailer._transport = httpx.MockTransport(lambda r: (MAILS.append(json.loads(r.content)), httpx.Response(200, json={"id": "m"}))[1])

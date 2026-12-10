@@ -1,0 +1,325 @@
+"""«Under revision» switches in ME, all ON by default (for the media launch the site focuses on the AI analyzer):
+* smas_disabled — an ordinary user is refused a SMAS claim on BOTH /api/lawyer/analyze and /analyze-stream
+  (403 «smas_disabled» before the daily-limit lookup and any AI call; a second guard right before Gemini);
+* sos_disabled — new SOS alerts, photo reports and new subscriptions (site e-mail, Telegram bot) are refused
+  (403 «sos_disabled»), the administrator keeps them; the feeds stay readable; unsubscribing (link, one-click,
+  /stop in the bot) always works; during sleep mode SOS is no longer open for ordinary users;
+* victories_submit_disabled — a user's new story for the «Victory feed» is refused (403), the feed stays open,
+  the administrator can still publish.
+Real ASGI app, mocked Gemini / e-mail / Telegram, throw-away DB: python test_modules.py"""
+import _paths  # noqa: F401,E402  (backend/ on sys.path, UTF-8 output)
+import asyncio
+import json
+import os
+import re
+import tempfile
+
+TMP = tempfile.mkdtemp()
+os.environ.update({"KHALEN_DB": os.path.join(TMP, "t.db"), "JWT_SECRET": "x" * 48, "ANALYTICS_SALT": "a" * 64,
+                   "CONTACT_SALT": "c" * 64, "SOS_PHOTO_DIR": os.path.join(TMP, "sos_photos"),
+                   "GEOIP_PATH": "/nonexistent.mmdb", "GEMINI_API_KEY": "", "TELEGRAM_BOT_TOKEN": "123456:TEST",
+                   "TELEGRAM_BOT_USERNAME": "khalen_sos_test_bot", "TELEGRAM_WEBHOOK_SECRET": "hook-secret"})
+import httpx  # noqa: E402
+
+import app  # noqa: E402
+import gemini  # noqa: E402
+import mailer  # noqa: E402
+from messages import MESSAGES  # noqa: E402
+
+app._init_db()
+fails = []
+MAILS, GEM, TG = [], [], []
+
+
+def transport(request):
+    """Resend (e-mail) and the Telegram Bot API share mailer._transport in the app."""
+    if "api.telegram.org" in str(request.url):
+        TG.append((request.url.path.rsplit("/", 1)[-1], json.loads(request.content or b"{}")))
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+    MAILS.append(json.loads(request.content or b"{}"))
+    return httpx.Response(200, json={"id": "m"})
+
+
+mailer._transport = httpx.MockTransport(transport)
+mailer.RESEND_API_KEY = "re_test"
+
+RESULT = {
+    "status": "in_scope", "area": "none", "subject": "Ремонт дороги",
+    "demand_matrix": [{"demand": "Ремонт дороги", "response": "При наличии финансирования", "verdict": "formal"}],
+    "checks": [{"check": "deadlines", "status": "violation", "finding": "Сроки не названы (ст. 76 АППК РК)."}],
+    "classification": {"category": "Благоустройство", "branch": "Административное право", "adilet_section": "АППК РК"},
+    "analysis": "Госорган не ответил по существу (ст. 79 АППК РК).",
+    "articles": [{"act_name": "Административный процедурно-процессуальный кодекс Республики Казахстан", "article": "ст. 79",
+                  "violation_reason": "Нет ответа по существу.", "adilet_url": "https://adilet.zan.kz/rus/docs/K2000000350"}],
+    "draft_document": "Проект документа. Прошу обязать акимат дать ответ по существу.",
+}
+
+
+def gemini_api(request):
+    GEM.append(json.loads(request.content))
+    return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(RESULT, ensure_ascii=False)}]}}]})
+
+
+gemini._transport = httpx.MockTransport(gemini_api)
+gemini.API_KEY = "test-gemini-key"
+
+
+def check(name, ok, extra=""):
+    print(("OK  " if ok else "FAIL"), name, "" if ok else extra)
+    if not ok:
+        fails.append(name)
+
+
+async def _call(method, path, body=None, cookie=None, headers=()):
+    raw = json.dumps(body).encode() if body is not None else b""
+    p, _, q = path.partition("?")
+    hdrs = [(b"host", b"test"), (b"content-type", b"application/json")] + [(k.encode(), v.encode()) for k, v in headers]
+    if cookie:
+        hdrs.append((b"cookie", f"khalen_token={cookie}".encode()))
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
+             "path": p, "raw_path": p.encode(), "query_string": q.encode(), "root_path": "", "headers": hdrs,
+             "client": ("127.0.0.1", 1), "server": ("test", 80)}
+    out = {"body": b""}
+    done = False
+
+    async def receive():
+        nonlocal done
+        if done:
+            await asyncio.sleep(3600)
+        done = True
+        return {"type": "http.request", "body": raw, "more_body": False}
+
+    async def send(msg):
+        if msg["type"] == "http.response.start":
+            out["status"] = msg["status"]
+        elif msg["type"] == "http.response.body":
+            out["body"] += msg.get("body", b"")
+
+    await app.app(scope, receive, send)
+    return out["status"], out["body"]
+
+
+def call(method, path, body=None, cookie=None, headers=()):
+    s, raw = asyncio.run(_call(method, path, body, cookie, headers))
+    try:
+        return s, json.loads(raw) if raw else None
+    except ValueError:
+        return s, raw
+
+
+def user(name):
+    with app.db() as c:
+        app.create_account(c, name, app.bcrypt.hashpw(b"Str0ng-pass", app.bcrypt.gensalt(4)).decode())
+    with app.db() as c:
+        uid = c.execute("SELECT id FROM users WHERE username_lc = ?", (name,)).fetchone()["id"]
+    return uid, app._issue_token(app.Response(), uid)
+
+
+def verify_email(tok, email):
+    call("POST", "/api/me/verify/email", {"email": email}, tok)
+    code = re.search(r"Khalen K: (\d{6})", MAILS[-1]["text"]).group(1)
+    return call("POST", "/api/me/verify/email/confirm", {"code": code}, tok)
+
+
+def count(sql, *args):
+    with app.db() as c:
+        return c.execute(sql, args).fetchone()[0]
+
+
+# ---------------------------------------------------------------- accounts
+uU, tU = user("mod_user")
+s, d = verify_email(tU, "mod-user@mail.kz")
+check("ordinary user: contact confirmed", s == 200 and d.get("contact_verified"), (s, d))
+with app.db() as c:
+    admin_id = c.execute("INSERT INTO users (username, username_lc, password_hash, daily_requests_used, last_reset_date, "
+                         "created_at, is_admin) VALUES ('khalen','khalen',?,0,?,?,1)",
+                         (app.bcrypt.hashpw(b"Admin-pass-123", app.bcrypt.gensalt(4)).decode(), app._today(),
+                          app._iso(app._utcnow()))).lastrowid
+tA = app._issue_token(app.Response(), admin_id)
+call("POST", "/api/consent", {"accept": True}, tA)
+
+# ---------------------------------------------------------------- 0. defaults: every switch ON in the DB
+with app.db() as c:
+    st = dict(c.execute("SELECT key, value FROM settings").fetchall())
+check("settings rows written at start-up: smas_disabled = sos_disabled = victories_submit_disabled = '1'",
+      st.get("smas_disabled") == "1" and st.get("sos_disabled") == "1" and st.get("victories_submit_disabled") == "1", st)
+s, d = call("GET", "/api/status")
+check("/api/status: smas_disabled, sos_disabled, victories_submit_disabled = true",
+      s == 200 and d["smas_disabled"] is True and d["sos_disabled"] is True and d["victories_submit_disabled"] is True, d)
+check("/api/sos/config: sos_disabled = true", call("GET", "/api/sos/config")[1].get("sos_disabled") is True)
+check("messages: sos_disabled / victories_submit_disabled in KZ / RU / EN",
+      all(lg in MESSAGES[k] for k in ("sos_disabled", "victories_submit_disabled", "smas_disabled") for lg in ("kk", "ru", "en")))
+
+# ---------------------------------------------------------------- 1. SMAS: both endpoints, before limits and AI
+APP_TXT = ("Прошу провести ремонт дороги по улице Абая и установить освещение во дворе. "
+           "Прошу также разъяснить сроки вывоза мусора в нашем микрорайоне.")
+RESP_TXT = ("Ваше обращение рассмотрено. Сообщаем, что ремонт дороги будет проведён при наличии финансирования. "
+            "Разъясняем, что вопрос рассмотрен в пределах компетенции.")
+body = {"application": APP_TXT, "response": RESP_TXT, "target_type": "smas"}
+app.AI_PER_DAY, keep_limit = 0, app.AI_PER_DAY        # the limit is used up: SMAS must still answer 403, not 429
+GEM.clear()
+for path in ("/api/lawyer/analyze", "/api/lawyer/analyze-stream"):
+    s, d = call("POST", path, body, tU)
+    check(f"{path}: SMAS refused 403 smas_disabled FIRST (before the daily-limit check)",
+          s == 403 and isinstance(d, dict) and d.get("code") == "smas_disabled", (s, d))
+app.AI_PER_DAY = keep_limit
+s, d = call("POST", "/api/lawyer/analyze", {**body, "application": "", "response": "коротко"}, tU)
+check("…even an otherwise invalid SMAS request (too short) -> 403, not 400", s == 403 and d.get("code") == "smas_disabled", (s, d))
+check("…no Gemini call, nothing charged, nothing stored", not GEM and count("SELECT daily_requests_used FROM users WHERE id = ?", uU) == 0
+      and count("SELECT COUNT(*) FROM user_legal_docs") == 0, (len(GEM),))
+
+
+# second guard inside the run: the switch turned on after _analyze_prepare
+async def late_switch():
+    app.set_smas_disabled(False)
+    prep = app._analyze_prepare(app.AnalyzeIn(**body), row_of(uU))
+    app.set_smas_disabled(True)
+    return await app._analyze_run(prep, row_of(uU), "ru")
+
+
+def row_of(uid):
+    with app.db() as c:
+        return c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+
+
+GEM.clear()
+status, payload = asyncio.run(late_switch())
+check("_analyze_run: switched on while the request waited -> 403 smas_disabled, no Gemini call",
+      status == 403 and payload.get("code") == "smas_disabled" and not GEM, (status, payload, len(GEM)))
+s, d = call("POST", "/api/lawyer/analyze", {**body, "target_type": "complaint"}, tU)
+check("complaint still works for the user", s == 200 and d.get("status") == "in_scope", (s, d))
+s, d = call("POST", "/api/lawyer/analyze", body, tA)
+check("the administrator generates SMAS claims", s == 200 and d.get("target_type") == "smas", (s, d))
+
+# ---------------------------------------------------------------- 2. SOS: create / report / subscribe refused
+alert = {"region": "ala", "category": "injured", "landmark": "Парк у входа", "description": "Раненая собака, хромает у входа.",
+         "contact_info": "+7 701 000 00 00", "consent": True}
+s, d = call("POST", "/api/sos", alert, tU)
+check("user: new SOS alert -> 403 sos_disabled", s == 403 and d.get("code") == "sos_disabled", (s, d))
+check("…in the user's language (kk)", call("POST", "/api/sos", alert, tU, headers=[("x-lang", "kk")])[1].get("detail")
+      == MESSAGES["sos_disabled"]["kk"])
+MAILS.clear(); TG.clear()
+s, d = call("POST", "/api/sos", alert, tA)
+check("administrator: test alert created (201)", s == 201 and d.get("id"), (s, d))
+aid = d.get("id")
+check("…and NOT broadcast to volunteers while under revision", not MAILS and not [m for m in TG if m[0] == "sendMessage"], (MAILS, TG))
+s, d = call("POST", f"/api/sos/{aid}/report", {"text": "Собаку забрали в приют, лечим.", "photos": []}, tU)
+check("user: closing with a photo report -> 403 sos_disabled", s == 403 and d.get("code") == "sos_disabled", (s, d))
+sub = {"region": "ala", "email": "new-volunteer@mail.kz", "consent": True}
+s, d = call("POST", "/api/sos/subscribe", sub)
+check("guest: new e-mail subscription -> 403 sos_disabled", s == 403 and d.get("code") == "sos_disabled", (s, d))
+s, d = call("POST", "/api/sos/subscribe", sub, tU)
+check("user: new e-mail subscription -> 403 sos_disabled", s == 403 and d.get("code") == "sos_disabled", (s, d))
+MAILS.clear()
+s, d = call("POST", "/api/sos/subscribe", {**sub, "email": "admin-test@mail.kz"}, tA)
+check("administrator: subscription accepted (202) for tests", s == 202 and MAILS, (s, d, len(MAILS)))
+s, d = call("GET", "/api/sos?view=active")
+check("feeds stay readable: GET /api/sos lists the admin's alert", s == 200 and any(a["id"] == aid for a in d), (s, d))
+
+# a pending subscription is not activated by its link while under revision
+with app.db() as c:
+    tok = c.execute("SELECT verify_token FROM sos_volunteers WHERE destination = 'admin-test@mail.kz'").fetchone()[0]
+s, _ = call("GET", f"/api/sos/verify?token={tok}")
+check("verify link while under revision -> redirect «paused», still pending",
+      s == 303 and count("SELECT is_verified FROM sos_volunteers WHERE destination = 'admin-test@mail.kz'") == 0, s)
+
+# unsubscribing always works (link + one-click)
+with app.db() as c:
+    c.execute("INSERT INTO sos_volunteers (region, channel, destination, source, is_verified, unsubscribe_token, created_at) "
+              "VALUES ('ala', 'email', 'old@mail.kz', 'self', 1, 'unsub-tok-1', ?)", (app._now_iso(),))
+    c.execute("INSERT INTO sos_volunteers (region, channel, destination, source, is_verified, unsubscribe_token, created_at) "
+              "VALUES ('ala', 'email', 'old2@mail.kz', 'self', 1, 'unsub-tok-2', ?)", (app._now_iso(),))
+s, _ = call("GET", "/api/sos/unsubscribe?token=unsub-tok-1")
+check("GET /api/sos/unsubscribe works while under revision", s == 303 and count(
+    "SELECT COUNT(*) FROM sos_volunteers WHERE destination = 'old@mail.kz'") == 0, s)
+s, d = call("POST", "/api/sos/unsubscribe?token=unsub-tok-2")
+check("POST one-click unsubscribe works while under revision", s == 200 and d == {"unsubscribed": True}
+      and count("SELECT COUNT(*) FROM sos_volunteers WHERE destination = 'old2@mail.kz'") == 0, (s, d))
+
+# Telegram bot: no new subscriptions, /stop works
+HOOK = [("x-telegram-bot-api-secret-token", "hook-secret")]
+CHAT = 555000111
+
+
+def msg(text):
+    return {"update_id": 1, "message": {"message_id": 1, "chat": {"id": CHAT, "type": "private"},
+                                        "from": {"language_code": "ru"}, "text": text}}
+
+
+TG.clear()
+call("POST", "/api/telegram/webhook", msg("/start ru_ala"), headers=HOOK)
+check("bot: deep-link subscription refused with the «under revision» message, nothing stored",
+      count("SELECT COUNT(*) FROM sos_volunteers WHERE channel = 'telegram'") == 0
+      and any(m == "sendMessage" and "на доработке" in p.get("text", "") for m, p in TG), TG)
+TG.clear()
+call("POST", "/api/telegram/webhook", {"update_id": 2, "callback_query": {
+    "id": "cq1", "data": "r:ru:ala", "message": {"message_id": 5, "chat": {"id": CHAT, "type": "private"}}}}, headers=HOOK)
+check("bot: region button refused too", count("SELECT COUNT(*) FROM sos_volunteers WHERE channel = 'telegram'") == 0
+      and any(m == "editMessageText" and "на доработке" in p.get("text", "") for m, p in TG), TG)
+with app.db() as c:
+    c.execute("INSERT INTO sos_volunteers (region, channel, destination, source, is_verified, unsubscribe_token, created_at, lang) "
+              "VALUES ('ala', 'telegram', ?, 'self', 1, 'tg-unsub', ?, 'ru')", (str(CHAT), app._now_iso()))
+call("POST", "/api/telegram/webhook", msg("/stop"), headers=HOOK)
+check("bot: /stop unsubscribes while under revision", count("SELECT COUNT(*) FROM sos_volunteers WHERE channel = 'telegram'") == 0)
+
+# sleep mode: SOS is no longer open for ordinary users; unsubscribe and the webhook stay open
+app.set_sleep(True)
+check("sleep + SOS under revision: GET /api/sos -> 503 for a guest", call("GET", "/api/sos")[0] == 503)
+check("…/api/register (opened only for SOS) -> 503", call("POST", "/api/register", {"username": "x"})[0] == 503)
+check("…the administrator still reaches SOS", call("GET", "/api/sos", cookie=tA)[0] == 200)
+check("…unsubscribe stays open", call("GET", "/api/sos/unsubscribe?token=nope")[0] == 303)
+check("…the Telegram webhook (/stop) stays open", call("POST", "/api/telegram/webhook", msg("/stop"), headers=HOOK)[0] == 200)
+app.set_sos_disabled(False)
+check("sleep + SOS switched on: GET /api/sos open again for a guest (24/7)", call("GET", "/api/sos")[0] == 200)
+app.set_sos_disabled(True)
+app.set_sleep(False)
+
+# the ME switch
+s, d = call("POST", "/api/admin/sos-mode", {"disabled": False}, tU)
+check("ME sos-mode: a user -> 403", s == 403, s)
+check("ME sos-mode: a guest -> 401", call("POST", "/api/admin/sos-mode", {"disabled": False})[0] == 401)
+s, d = call("POST", "/api/admin/sos-mode", {"disabled": False}, tA)
+check("ME sos-mode: the administrator switches SOS on", s == 200 and d == {"sos_disabled": False}
+      and call("GET", "/api/status")[1]["sos_disabled"] is False, (s, d))
+s, d = call("POST", "/api/sos", {**alert, "region": "ast"}, tU)
+check("…then the user posts an alert (201)", s == 201, (s, d))
+s, d = call("POST", "/api/admin/sos-mode", {"disabled": True}, tA)
+check("…and back under revision", d == {"sos_disabled": True} and call("POST", "/api/sos", alert, tU)[0] == 403, d)
+
+# ---------------------------------------------------------------- 3. Victory feed: new stories closed
+story = {"title": "Акимат отремонтировал дорогу", "before": "Ответили формально, без сроков ремонта.",
+         "after": "После жалобы дорогу отремонтировали за месяц.", "tags": [], "consent": True}
+s, d = call("POST", "/api/victories", story, tU)
+check("user: new story -> 403 victories_submit_disabled", s == 403 and d.get("code") == "victories_submit_disabled", (s, d))
+check("…nothing stored", count("SELECT COUNT(*) FROM victories WHERE user_id = ?", uU) == 0)
+s, d = call("POST", "/api/victories", story, tA)
+check("administrator: publishes a story (201)", s == 201 and d.get("id"), (s, d))
+s, d = call("GET", "/api/victories")
+check("the feed stays open for reading (GET, guest)", s == 200 and any(v["title"] == story["title"] for v in d), (s, d))
+check("ME victories-mode: a user -> 403", call("POST", "/api/admin/victories-mode", {"disabled": False}, tU)[0] == 403)
+s, d = call("POST", "/api/admin/victories-mode", {"disabled": False}, tA)
+check("ME victories-mode: switched off -> the user publishes (201)", d == {"victories_submit_disabled": False}
+      and call("POST", "/api/victories", {**story, "title": "Вторая победа"}, tU)[0] == 201, d)
+call("POST", "/api/admin/victories-mode", {"disabled": True}, tA)
+check("…back to closed", call("GET", "/api/status")[1]["victories_submit_disabled"] is True)
+
+# ---------------------------------------------------------------- 4. the page (CSP: no inline script / style)
+web = open(os.path.join(_paths.WEB, "app.js"), encoding="utf-8").read()
+html = open(os.path.join(_paths.WEB, "index.html"), encoding="utf-8").read()
+i18n = open(os.path.join(_paths.WEB, "i18n.js"), encoding="utf-8").read()
+check("ME: SOS and Victory-feed switches next to the SMAS one",
+      'id="sos-mode-toggle"' in html and 'id="vict-mode-toggle"' in html and html.index('id="smas-card"') < html.index('id="sos-mode-card"'))
+check("page: SMAS never sent while blocked (guard in the submit), SOS / share forms guarded too",
+      "$('#d-target').value === 'smas' && smasOff" in web and "if (sosBlocked())" in web and "if (victBlocked())" in web)
+check("page: «under revision» notes and badges", all(f'id="{i}"' in html for i in ("sos-paused", "share-closed", "eco-sos-text"))
+      and 'data-wip="sos"' in html)
+check("page: no «24/7» wording while SOS is under revision (static text neutral, banner / stub link hidden)",
+      "круглосуточно</small>" not in html and "$('#maint-sos').hidden = sosOff" in web and "!sosOff);" in web)
+check("i18n: wip / sos / share / switches in KZ / RU / EN",
+      all(f"'{k}': {{ kk: " in i18n for k in ("wip.badge", "sos.paused", "share.closed", "sosMode.title", "victMode.title",
+                                              "eco.sos.short")))
+check("CSP: no inline <script> code or style= attributes added",
+      not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html) and " style=" not in html)
+
+print(f"\n{'FAILED: ' + ', '.join(fails) if fails else 'all under-revision switch checks passed'}")
+raise SystemExit(1 if fails else 0)

@@ -25,6 +25,7 @@ import mailer  # noqa: E402
 from messages import MESSAGES  # noqa: E402
 
 app._init_db()
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 fails = []
 MAILS, TG, GEM = [], [], []
 
@@ -201,6 +202,7 @@ with app.db() as c:
     c.execute("UPDATE users SET contact_verified = 1, verified_channel = 'email', verified_hash = ? WHERE id IN (?, ?)", (dupe, uX, uY))
 try:
     app._init_db()
+    app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
     started = True
 except sqlite3.IntegrityError as e:
     started = str(e)

@@ -85,6 +85,11 @@ T = {
         "ru": "👋 Вы отписались — номер чата удалён из базы.",
         "en": "👋 You have unsubscribed — the chat number has been deleted from the database.",
     },
+    "paused": {
+        "kk": "🛠 «SOS: Құйрықтылар» модулі уақытша пысықталуда — жаңа жазылымдар қабылданбайды. /stop әрқашан жұмыс істейді.",
+        "ru": "🛠 Модуль «SOS: Хвостатые» временно на доработке — новые подписки не принимаются. /stop работает всегда.",
+        "en": "🛠 The “SOS: Paws” module is temporarily under revision — new subscriptions are not accepted. /stop always works.",
+    },
     "not_subscribed": {
         "kk": "Бұл чат ешқандай аймаққа жазылмаған.",
         "ru": "Этот чат ни на какой регион не подписан.",
@@ -208,6 +213,12 @@ def alert_message(alert: dict, lang: str, url: str, has_photos: bool) -> tuple[s
 _START_ARG = re.compile(r"(?:(kk|ru|en)_)?([a-z]{2,4})")
 
 
+def _paused(store) -> bool:
+    """store.sos_paused() -> True while «SOS: Paws» is under revision (no new subscriptions; /stop still works)."""
+    fn = getattr(store, "sos_paused", None)
+    return bool(fn()) if callable(fn) else False
+
+
 async def handle_update(upd: dict, token: str, store) -> None:
     """store.subscribe(chat_id, region, lang) / store.unsubscribe(chat_id) -> int / store.status(chat_id) -> (region, lang) | None
     / store.verify_account(token, chat_id) -> bool"""
@@ -238,7 +249,9 @@ async def handle_update(upd: dict, token: str, store) -> None:
         await send(token, chat_id, text, kb_langs() if res == "ok" and not current else None)
     elif cmd == "/start":
         m = _START_ARG.fullmatch(arg.strip().lower())
-        if m and m.group(2) in REGIONS:                 # deep link from the website: t.me/<bot>?start=ru_ala
+        if m and m.group(2) in REGIONS and _paused(store):
+            await send(token, chat_id, T["paused"][m.group(1) or guess])
+        elif m and m.group(2) in REGIONS:               # deep link from the website: t.me/<bot>?start=ru_ala
             lang = m.group(1) or guess
             store.subscribe(chat_id, m.group(2), lang)
             await send(token, chat_id, T["subscribed"][lang].format(region=_e(region_name(m.group(2), lang))), kb_subscribed(lang))
@@ -267,6 +280,8 @@ async def _on_callback(cq: dict, token: str, store) -> None:
     lang = parts[1] if len(parts) > 1 and parts[1] in LANGS else "ru"
     if parts[0] == "l" and len(parts) == 2:
         await _edit(token, chat_id, message_id, T["choose_region"][lang], kb_regions(lang))
+    elif parts[0] == "r" and len(parts) == 3 and parts[2] in REGIONS and _paused(store):
+        await _edit(token, chat_id, message_id, T["paused"][lang], None)
     elif parts[0] == "r" and len(parts) == 3 and parts[2] in REGIONS:
         store.subscribe(chat_id, parts[2], lang)
         await _edit(token, chat_id, message_id, T["subscribed"][lang].format(region=_e(region_name(parts[2], lang))),

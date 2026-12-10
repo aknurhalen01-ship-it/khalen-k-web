@@ -13,6 +13,7 @@ import app  # noqa: E402
 import bcrypt  # noqa: E402
 
 app._init_db()
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 fails = []
 
 
@@ -68,6 +69,7 @@ with app.db() as c:
                          (bcrypt.hashpw(b"Admin-pass-123", bcrypt.gensalt(4)).decode(), app._today(),
                           app._iso(app._utcnow()))).lastrowid
 app._init_db()
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 
 REG = {"password": "Str0ng-pass", "consent": True, "channel": "telegram"}   # sign-up needs a contact (v2.3)
 PW = bcrypt.hashpw(b"Str0ng-pass", bcrypt.gensalt(4)).decode()
@@ -111,7 +113,7 @@ check("… message in Kazakh", s == 403 and d["detail"] == "Әкімшінің �
 
 # --- sleep mode
 s, d, _ = call("GET", "/api/status")
-check("status: awake by default", s == 200 and d.get("sleep") is False and set(d) == {"sleep", "smas_disabled", "attestation"}, (s, d))
+check("status: awake by default", s == 200 and d.get("sleep") is False and set(d) == {"sleep", "smas_disabled", "sos_disabled", "victories_submit_disabled", "attestation"}, (s, d))
 s, d, _ = call("POST", "/api/admin/sleep-mode", {"enabled": True}, t_bolat)
 check("normal user cannot switch sleep mode -> 403", s == 403, (s, d))
 s, d, _ = call("POST", "/api/admin/sleep-mode", {"enabled": True})
@@ -132,7 +134,7 @@ for path in ["/api/status", "/api/health"]:
     s, d, _ = call("GET", path)
     check(f"asleep: {path} stays open", s == 200, (s, d))
 s, d, _ = call("GET", "/api/status")
-check("asleep: status says sleep=true", d.get("sleep") is True and set(d) == {"sleep", "smas_disabled", "attestation"}, d)
+check("asleep: status says sleep=true", d.get("sleep") is True and set(d) == {"sleep", "smas_disabled", "sos_disabled", "victories_submit_disabled", "attestation"}, d)
 # «SOS: Paws» works 24/7, so volunteers can register and sign in while the rest of the site sleeps
 s, d, _ = call("POST", "/api/login", {"username": "bolat_2", "password": "Str0ng-pass"})
 check("asleep: a normal user can still sign in (for SOS)", s == 200, (s, d))

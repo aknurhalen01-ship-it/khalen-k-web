@@ -11,6 +11,7 @@ import app  # noqa: E402
 from fastapi import HTTPException, Response  # noqa: E402
 
 app._init_db()
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 fails = []
 
 
@@ -58,6 +59,7 @@ with app.db() as conn:
     # someone tries to self-promote by flipping the flag in the DB
     conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (user_id,))
 app._init_db()   # restart: rights are recomputed from the login
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 
 check("/api/me says is_admin=true for khalen", app.me(row(admin_id))["is_admin"] is True)
 check("/api/me says is_admin=false for others", app.me(row(user_id))["is_admin"] is False)

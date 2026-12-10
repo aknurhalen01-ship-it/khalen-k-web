@@ -24,6 +24,7 @@ import mailer  # noqa: E402
 from messages import MESSAGES  # noqa: E402
 
 app._init_db()
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 fails = []
 MAILS, TG = [], []
 
@@ -125,6 +126,7 @@ with app.db() as c:
     admin_id = c.execute("INSERT INTO users (username, username_lc, password_hash, daily_requests_used, last_reset_date, "
                          "created_at, is_admin) VALUES ('khalen','khalen','!',0,?,?,1)", (app._today(), app._now_iso())).lastrowid
 app._init_db()                                         # the start-up migration marks khalen as verified
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 t_admin = app._issue_token(app.Response(), admin_id)
 
 # ---------------------------------------------------------------- 1. AI Response Analyzer lock (3 conditions)
@@ -336,8 +338,8 @@ s, d = call("POST", "/api/lawyer/run", None, t_admin)
 check("sleep mode: khalen still has full access", s == 200, (s, d))
 app.set_sleep(False)
 js = open(os.path.join(_paths.WEB, "app.js"), encoding="utf-8").read()
-check("interface: the SOS tab (and sign-in for volunteers) stays reachable during sleep mode",
-      "SLEEP_OPEN_VIEWS = ['sos', 'account']" in js, "SLEEP_OPEN_VIEWS missing in app.js")
+check("interface: the SOS tab (and sign-in for volunteers) stays reachable during sleep mode — unless SOS is under revision",
+      "const sleepOpenViews = () => (sosOff ? ['account'] : ['sos', 'account']);" in js, "sleepOpenViews missing in app.js")
 check("interface: every AI run goes through the server gate (POST /api/lawyer/analyze-stream), no client-side counting",
       "fetch('/api/lawyer/analyze-stream'" in js and "track('ai_analysis')" not in js, "lawyer/analyze-stream gate missing in app.js")
 

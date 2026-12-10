@@ -804,3 +804,11 @@ dialog.support-dlg h2 { margin-bottom:8px; }
 }
 .eco-soon-badge i { width:7px; height:7px; border-radius:50%; background:var(--warn-line); box-shadow:0 0 0 3px color-mix(in srgb, var(--warn-line) 25%, transparent); }
 @media (max-width: 380px) { .eco-soon-badge { margin-left:54px; } }.smas-note { margin:6px 0 0; color:var(--warn-ink, inherit); }
+
+/* «Under revision» (ME switches): badge + note for SOS and the Victory feed submissions */
+.wip-badge { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; line-height:1.5; white-space:nowrap; vertical-align:middle; color:var(--warn-fg); background:color-mix(in srgb, var(--warn-line) 16%, transparent); border:1px solid color-mix(in srgb, var(--warn-line) 45%, transparent); }
+.wip-badge[hidden] { display:none; }
+.tabs .wip-nav { margin-left:6px; font-size:10px; padding:1px 6px; }
+@media (max-width: 640px) { .tabs .wip-nav { display:none; } }
+.wip-note { background:var(--warn-bg); color:var(--warn-fg); border-color:var(--warn-line); }
+.wip-note .wip-badge { margin-right:4px; }

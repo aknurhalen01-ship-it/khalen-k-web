@@ -310,6 +310,19 @@ MESSAGES = {
         "ru": "Ваш вопрос не относится к обжалованию ответа госоргана.",
         "en": "Your question is not about appealing a reply from a state body.",
     },
+    "victories_submit_disabled": {
+        "kk": "«Жеңістер таспасына» жаңа оқиғаларды қабылдау уақытша жабық (пысықталуда). Жарияланған оқиғаларды оқуға болады.",
+        "ru": "Приём новых историй в «Ленту побед» временно закрыт (на доработке). Опубликованные истории доступны для чтения.",
+        "en": "New stories for the “Victory feed” are temporarily not accepted (under revision). Published stories stay open to read.",
+    },
+    "sos_disabled": {
+        "kk": "«SOS: Құйрықтылар» модулі уақытша пысықталуда: жаңа сигналдар, фотоесептер мен жазылымдар қабылданбайды. "
+              "Жазылымнан бас тарту әрқашан жұмыс істейді.",
+        "ru": "Модуль «SOS: Хвостатые» временно на доработке: новые сигналы, фотоотчёты и подписки не принимаются. "
+              "Отписка от рассылки работает всегда.",
+        "en": "The “SOS: Paws” module is temporarily under revision: new alerts, photo reports and subscriptions are "
+              "not accepted. Unsubscribing always works.",
+    },
     "smas_disabled": {
         "kk": "Мамандандырылған ауданаралық әкімшілік сотқа (МАӘС) әкімшілік талап арыз жасау уақытша пысықталуда. "
               "eOtinish арқылы шағым немесе бастапқы өтініш дайындауға болады.",

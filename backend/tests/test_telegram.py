@@ -22,6 +22,7 @@ import telegram_bot  # noqa: E402
 from regions import REGIONS  # noqa: E402
 
 app._init_db()
+app.set_sos_disabled(False); app.set_victories_submit_disabled(False)  # this suite covers the working modules (the «under revision» switches: pytest_suite.py)
 fails = []
 CALLS = []                      # every Bot API call: (method, payload)
 BLOCKED = {"777000111", "777000333"}   # chats that blocked the bot -> 403
