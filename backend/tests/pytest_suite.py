@@ -17,7 +17,7 @@ import _paths  # noqa: E402  (backend/ on sys.path)
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUITES = ["test_pii", "test_google", "test_username", "test_admin", "test_messages", "test_sleep", "test_sos",
           "test_photos", "test_reports", "test_telegram", "test_access", "test_legal", "test_security", "test_register",
-          "test_family_sos", "test_seo"]
+          "test_family_sos", "test_seo", "test_smas"]
 PROD_PHOTOS = "/opt/khalen-k/data/sos_photos"
 
 

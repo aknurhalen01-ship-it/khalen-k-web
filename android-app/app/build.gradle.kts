@@ -30,7 +30,7 @@ val localProperties = Properties().apply {
 val publicApiKeyFallback: String = localProperties.getProperty("kai.publicApiKey").orEmpty().trim()
     .filter { it.isLetterOrDigit() || it in "._-" }
 
-val appVersionName = "1.0.8"
+val appVersionName = "1.0.9"
 val releaseApkName = "K-Ai-APPK-v$appVersionName.apk"
 
 android {
@@ -41,7 +41,7 @@ android {
         applicationId = "com.khalenk.kai.appk"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
+        versionCode = 10
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PUBLIC_API_KEY_FALLBACK", "\"$publicApiKeyFallback\"")

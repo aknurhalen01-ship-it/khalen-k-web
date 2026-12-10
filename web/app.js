@@ -41,6 +41,7 @@ async function api(path, opts = {}) {
   if (res.status === 503 && data && data.sleep && !sleepOn) { sleepOn = true; applySleep(); }  // switched on meanwhile
   // compliance gate: the server refuses everything functional until the current documents are accepted
   if (res.status === 403 && data && data.code === 'consent_required' && user) { user.consent_current = false; renderUser(); }
+  if (res.status === 403 && data && data.code === 'smas_disabled') { smasOff = true; applySmas(); }   // switched off meanwhile
   return { ok: res.ok, status: res.status, data };
 }
 
@@ -48,6 +49,7 @@ async function api(path, opts = {}) {
    The server is the real gate (503 for everyone except khalen); the page only mirrors it:
    the maintenance stub for everyone else, a banner and the switch for khalen. */
 let sleepOn = false;
+let smasOff = true;          // SMAS claims «under revision» (server default); the administrator is never blocked
 let statusKnown = false;
 // «SOS: Хвостатые» works 24/7: during sleep mode these views stay open for everyone (the server keeps
 // every SOS endpoint, sign-in, consent and contact verification open too); the rest shows the stub
@@ -115,12 +117,29 @@ function applySleep() {
   $('#sleep-toggle').checked = sleepOn;
   $('#sleep-dot').className = 'dot ' + (sleepOn ? 'sleep' : 'ok');
   $('#sleep-status').textContent = t(sleepOn ? 'sleep.on' : 'sleep.off');
+  applySmas();
   if (statusKnown && authKnown) document.body.classList.remove('booting');
+}
+/* «What are we preparing»: while SMAS claims are under revision, ordinary users see the option disabled with a
+   label (KZ / RU / EN) and a note; a selected SMAS falls back to the eOtinish complaint. The server refuses
+   it anyway (403 «smas_disabled»); the administrator keeps the option. Called from applySleep(), i.e. on
+   status load, sign-in / sign-out and language change. */
+function applySmas() {
+  const blocked = smasOff && !(user && user.is_admin);
+  const opt = $('#d-target option[value="smas"]');
+  opt.disabled = blocked;
+  opt.textContent = t('opt.claim') + (blocked ? ` — ${t('smas.badge')}` : '');
+  if (blocked && $('#d-target').value === 'smas') $('#d-target').value = 'complaint';
+  $('#smas-note').hidden = !blocked;
+  $('#smas-toggle').checked = smasOff;
+  $('#smas-dot').className = 'dot ' + (smasOff ? 'sleep' : 'ok');
+  $('#smas-status').textContent = t(smasOff ? 'smas.on' : 'smas.off');
 }
 async function loadStatus() {
   try {
     const r = await api('status');
     sleepOn = !!(r.ok && r.data.sleep);
+    if (r.ok) smasOff = r.data.smas_disabled !== false;
   } catch (_) { /* offline: keep the last known state */ }
   statusKnown = true;
   applySleep();
@@ -871,6 +890,23 @@ $('#sleep-toggle').addEventListener('change', async (e) => {
   } finally {
     e.target.disabled = false;
     applySleep();
+  }
+});
+
+// «Temporarily disable SMAS claim generation» switch in «ME»
+$('#smas-toggle').addEventListener('change', async (e) => {
+  const want = e.target.checked;
+  e.target.disabled = true;
+  try {
+    const r = await postJson('admin/smas-mode', { disabled: want });
+    if (!r.ok) { toast(apiError(r)); return; }
+    smasOff = !!r.data.smas_disabled;
+    toast(t(smasOff ? 'smas.toastOn' : 'smas.toastOff'));
+  } catch (_) {
+    toast(t('err.network'));
+  } finally {
+    e.target.disabled = false;
+    applySmas();
   }
 });
 
@@ -1642,6 +1678,7 @@ async function streamAnalysis(payload, onStep) {
     try { data = await res.json(); } catch (_) { /* empty body */ }
     if (res.status === 503 && data && data.sleep && !sleepOn) { sleepOn = true; applySleep(); }
     if (res.status === 403 && data && data.code === 'consent_required' && user) { user.consent_current = false; renderUser(); }
+    if (res.status === 403 && data && data.code === 'smas_disabled') { smasOff = true; applySmas(); }
     return { ok: false, status: res.status, data };
   }
   const reader = res.body.getReader();

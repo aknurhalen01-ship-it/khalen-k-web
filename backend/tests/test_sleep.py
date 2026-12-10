@@ -111,7 +111,7 @@ check("… message in Kazakh", s == 403 and d["detail"] == "Әкімшінің �
 
 # --- sleep mode
 s, d, _ = call("GET", "/api/status")
-check("status: awake by default", s == 200 and d.get("sleep") is False and set(d) == {"sleep", "attestation"}, (s, d))
+check("status: awake by default", s == 200 and d.get("sleep") is False and set(d) == {"sleep", "smas_disabled", "attestation"}, (s, d))
 s, d, _ = call("POST", "/api/admin/sleep-mode", {"enabled": True}, t_bolat)
 check("normal user cannot switch sleep mode -> 403", s == 403, (s, d))
 s, d, _ = call("POST", "/api/admin/sleep-mode", {"enabled": True})
@@ -132,7 +132,7 @@ for path in ["/api/status", "/api/health"]:
     s, d, _ = call("GET", path)
     check(f"asleep: {path} stays open", s == 200, (s, d))
 s, d, _ = call("GET", "/api/status")
-check("asleep: status says sleep=true", d.get("sleep") is True and set(d) == {"sleep", "attestation"}, d)
+check("asleep: status says sleep=true", d.get("sleep") is True and set(d) == {"sleep", "smas_disabled", "attestation"}, d)
 # «SOS: Paws» works 24/7, so volunteers can register and sign in while the rest of the site sleeps
 s, d, _ = call("POST", "/api/login", {"username": "bolat_2", "password": "Str0ng-pass"})
 check("asleep: a normal user can still sign in (for SOS)", s == 200, (s, d))

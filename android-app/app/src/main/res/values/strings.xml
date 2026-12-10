@@ -256,6 +256,8 @@
     <string name="opt_complaint">Жалоба в вышестоящий орган (eOtinish)</string>
     <string name="opt_claim">Административный иск в СМАС</string>
     <string name="opt_application">Первичное обращение в госорган (eOtinish)</string>
+    <string name="smas_badge">временно на доработке</string>
+    <string name="smas_unavailable">Генерация административных исков в СМАС временно на доработке. Пока подготовьте жалобу через eOtinish или первичное обращение.</string>
     <string name="number_note">Номер ответа не нужен — номера обращений вырезаются как идентификаторы. Впишите его в готовый проект уже после копирования.</string>
     <string name="preview_app_clean">1. Заявление после очистки</string>
     <string name="preview_resp_clean">2. Ответ госоргана после очистки</string>

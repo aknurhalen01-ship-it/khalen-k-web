@@ -1,12 +1,13 @@
 {
-  "versionCode": 9,
-  "versionName": "1.0.8",
+  "versionCode": 10,
+  "versionName": "1.0.9",
   "minSupportedVersionCode": 1,
-  "apkUrl": "https://khalen-k.com/kai/appk/K-Ai-APPK-v1.0.8.apk",
-  "sha256": "c864c886ee747264d18f93fd750a31d1b2a4b2457215fae80fce647d0208d1fe",
+  "apkUrl": "https://khalen-k.com/kai/appk/K-Ai-APPK-v1.0.9.apk",
+  "sha256": "af8a9041cfee3f1e82034565aa4d31f55ab8c0307d1b29fcd4b97e298f4c12fa",
   "certSha256": "8deedeac87c4cec39ab71d32349821e9926d841e6000ded33b362cdb73a62bf0",
   "serviceStatus": "active",
-  "changelog": "K-Ai APPK v1.0.8: единый бренд «K-Ai APPK (ИИ-анализатор отписок)» на казахском, русском и английском языках — как на khalen-k.com: в шапке приложения и в заголовке экрана разбора.",
+  "changelog": "K-Ai APPK v1.0.9: генерация административных исков в СМАС временно на доработке — пункт «Административный иск в СМАС» недоступен и помечен на казахском, русском и английском языках; жалоба в eOtinish и первичное обращение работают как прежде. Доступность исков в СМАС теперь включается с khalen-k.com без обновления приложения.",
   "donateUrl": "https://www.donationalerts.com/r/khalen_k",
-  "publicApiKey": "<PUBLIC_GEMINI_KEY: real value only on the server; empty string disables the shared key>"
+  "publicApiKey": "<PUBLIC_GEMINI_KEY: real value only on the server; empty string disables the shared key>",
+  "smasDisabled": true
 }

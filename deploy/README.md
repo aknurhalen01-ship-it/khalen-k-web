@@ -9,7 +9,7 @@ configs and the systemd units is byte-identical). Secrets never live in the repo
 | Repository | Server | What |
 |---|---|---|
 | `backend/*.py`, `requirements.txt` | `/opt/khalen-k/backend/` (+ `venv/`) | FastAPI app (`app.py`), modules, `seo.py`, `ping_indexnow.py` |
-| `backend/tests/` | — (not deployed) | self-tests: `python -m pytest -q backend/tests/pytest_suite.py` (19 suites) |
+| `backend/tests/` | — (not deployed) | self-tests: `python -m pytest -q backend/tests/pytest_suite.py` (20 suites) |
 | `web/` | `/var/www/html/` | SPA (`index.html`, `app.js`, `i18n.js`, `app.css`, `sw.js`), `robots.txt`, IndexNow key file, `kai/appk/*.apk` |
 | `deploy/nginx/nginx.conf` | `/etc/nginx/nginx.conf` | main config (`access_log off`: no client IPs are logged) |
 | `deploy/nginx/conf.d/khalen-ratelimit.conf` | `/etc/nginx/conf.d/` | rate-limit zones `khalen_api`, `khalen_hits`, `khalen_auth`, `khalen_post` |
@@ -24,7 +24,7 @@ configs and the systemd units is byte-identical). Secrets never live in the repo
 | — | `/opt/khalen-k/.env` (root, 600) | secrets — **never in git** |
 | `backend/prompts.example.json` (format only) | `/opt/khalen-k/prompts/appk_prompts.json` (root:khalen, 640) | proprietary analyzer prompts (`APPK_PROMPT_FILE`) — **never in git**; without it the analyzer reports «unavailable» |
 | `backend/local_node.py` (client only) | `/etc/k-ai-local/node.json` (root:khalen, 640) | address + token of the private LLM node — **never in git** |
-| — | `/var/www/html/family-sos/`, older `kai/appk/K-Ai-APPK-v1.0.0…v1.0.7.apk` | server-only downloads, kept by the deploy (no `--delete`) |
+| — | `/var/www/html/family-sos/`, older `kai/appk/K-Ai-APPK-v1.0.0…v1.0.8.apk` | server-only downloads, kept by the deploy (no `--delete`) |
 
 ## Everyday deploy (backend + web)
 

@@ -84,6 +84,8 @@ data class AnalyzerState(
     val appealDate: String = "",
     val responseDate: String = "",
     val target: Prompts.Target = Prompts.Target.COMPLAINT,
+    /** Иски в СМАС временно на доработке (version.json → "smasDisabled"); по умолчанию true. */
+    val smasDisabled: Boolean = true,
     val run: RunState = RunState.Idle,
     val locked: Boolean = false,
     /** Последнее сообщение для пользователя (код строки + число). */

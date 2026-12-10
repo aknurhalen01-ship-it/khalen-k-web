@@ -243,6 +243,8 @@
     <string name="opt_complaint">Жоғары тұрған органға шағым (eOtinish)</string>
     <string name="opt_claim">МАӘС-қа әкімшілік талап қою</string>
     <string name="opt_application">Мемлекеттік органға алғашқы өтініш (eOtinish)</string>
+    <string name="smas_badge">уақытша пысықталуда</string>
+    <string name="smas_unavailable">МАӘС-ке әкімшілік талап арыз жасау уақытша пысықталуда. Әзірге eOtinish арқылы шағым немесе бастапқы өтініш дайындаңыз.</string>
     <string name="number_note">Жауап нөмірі қажет емес — өтініш нөмірлері сәйкестендіргіш ретінде алынып тасталады. Оны дайын жобаға көшіргеннен кейін жазыңыз.</string>
     <string name="preview_app_clean">1. Тазартылғаннан кейінгі өтініш</string>
     <string name="preview_resp_clean">2. Тазартылғаннан кейінгі жауап</string>

@@ -568,15 +568,35 @@ private fun DetailsFields(state: AnalyzerState, vm: AnalyzerViewModel) {
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Kai.Card) {
             options.forEach { (t, label) ->
+                val off = t == Prompts.Target.SMAS && state.smasDisabled
                 DropdownMenuItem(
-                    text = { Text(label, color = if (t == state.target) Kai.InfoFg else Kai.Fg) },
+                    text = {
+                        Text(
+                            if (off) "$label — ${stringResource(R.string.smas_badge)}" else label,
+                            color = when {
+                                off -> Kai.Muted
+                                t == state.target -> Kai.InfoFg
+                                else -> Kai.Fg
+                            },
+                        )
+                    },
+                    enabled = !off,
                     onClick = {
                         vm.setTarget(t)
                         open = false
                     },
+                    modifier = Modifier.testTag("target_${t.key}"),
                 )
             }
         }
+    }
+    if (state.smasDisabled) {
+        Text(
+            stringResource(R.string.smas_unavailable),
+            fontSize = 13.sp,
+            color = Kai.Muted,
+            modifier = Modifier.padding(top = 4.dp).testTag("smas_note"),
+        )
     }
 }
 

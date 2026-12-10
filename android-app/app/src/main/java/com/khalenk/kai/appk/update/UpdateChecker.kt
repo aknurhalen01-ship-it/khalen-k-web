@@ -84,7 +84,15 @@ class UpdateChecker(
     private val lockStore: ServiceLockStore,
     /** Общий бесплатный ключ "publicApiKey": сохраняется, чтобы его можно было заменить/отключить без пересборки. */
     private val onPublicKey: (PublicKeyField) -> Unit = {},
+    /** Последнее известное значение "smasDisabled" (сохранено в настройках; по умолчанию true). */
+    initialSmasDisabled: Boolean = SmasFlag.DEFAULT,
+    /** Новое значение "smasDisabled" из version.json — сохраняется, чтобы работать и без сети. */
+    private val onSmasDisabled: (Boolean) -> Unit = {},
 ) {
+    /** Иски в СМАС временно на доработке: управляется переключателем в ME на khalen-k.com без перевыпуска APK. */
+    private val _smasDisabled = MutableStateFlow(initialSmasDisabled)
+    val smasDisabled: StateFlow<Boolean> = _smasDisabled.asStateFlow()
+
     private val _available = MutableStateFlow<UpdateInfo?>(null)
     val available: StateFlow<UpdateInfo?> = _available.asStateFlow()
 
@@ -110,6 +118,10 @@ class UpdateChecker(
         UpdateManifestParser.parseService(text)?.let { lockStore.apply(it) }
         _donateUrl.value = DonateLink.resolve(text)
         PublicKeyField.parse(text).takeIf { it != PublicKeyField.Absent }?.let(onPublicKey)
+        SmasFlag.parse(text)?.let { disabled ->
+            _smasDisabled.value = disabled
+            onSmasDisabled(disabled)
+        }
         val info = UpdateManifestParser.parse(text) ?: return UpdateCheckResult.Failed
         if (info.versionCode <= currentVersionCode) {
             _available.value = null

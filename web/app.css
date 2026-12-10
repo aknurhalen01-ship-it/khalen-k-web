@@ -803,4 +803,4 @@ dialog.support-dlg h2 { margin-bottom:8px; }
   background:color-mix(in srgb, var(--warn-line) 16%, transparent); border:1px solid color-mix(in srgb, var(--warn-line) 45%, transparent);
 }
 .eco-soon-badge i { width:7px; height:7px; border-radius:50%; background:var(--warn-line); box-shadow:0 0 0 3px color-mix(in srgb, var(--warn-line) 25%, transparent); }
-@media (max-width: 380px) { .eco-soon-badge { margin-left:54px; } }
+@media (max-width: 380px) { .eco-soon-badge { margin-left:54px; } }.smas-note { margin:6px 0 0; color:var(--warn-ink, inherit); }

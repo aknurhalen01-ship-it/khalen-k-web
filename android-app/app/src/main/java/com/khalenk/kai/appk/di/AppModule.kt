@@ -112,6 +112,8 @@ object AppModule {
         currentVersionCode = BuildConfig.VERSION_CODE,
         lockStore = lockStore,
         onPublicKey = { ui.publicKey = it },
+        initialSmasDisabled = ui.smasDisabled,
+        onSmasDisabled = { ui.smasDisabled = it },
     )
 
     @Provides @Singleton
@@ -128,11 +130,17 @@ object AppModule {
     fun pdfSource(extractor: PdfTextExtractor): PdfSource = PdfSource(extractor::extract)
 
     @Provides @Singleton
-    fun analyzerEnvironment(ui: UiPrefs, lockStore: ServiceLockStore, scope: CoroutineScope): AnalyzerEnvironment =
+    fun analyzerEnvironment(
+        ui: UiPrefs,
+        lockStore: ServiceLockStore,
+        updates: UpdateChecker,
+        scope: CoroutineScope,
+    ): AnalyzerEnvironment =
         object : AnalyzerEnvironment {
             override val lang: String get() = ui.lang
             override val locked: StateFlow<Boolean> =
                 lockStore.lock.map { it != null }.stateIn(scope, SharingStarted.Eagerly, lockStore.lock.value != null)
             override val cleanDispatcher: CoroutineDispatcher = Dispatchers.Default
+            override val smasDisabled: StateFlow<Boolean> = updates.smasDisabled
         }
 }

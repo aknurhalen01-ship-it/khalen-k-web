@@ -243,6 +243,8 @@
     <string name="opt_complaint">Complaint to a higher authority (eOtinish)</string>
     <string name="opt_claim">Administrative claim to the SIAC</string>
     <string name="opt_application">First application to a state body (eOtinish)</string>
+    <string name="smas_badge">temporarily under revision</string>
+    <string name="smas_unavailable">Administrative claims to the SIAC are temporarily under revision. For now, prepare an eOtinish complaint or a first application.</string>
     <string name="number_note">The response number is not needed — case numbers are removed as identifiers. Add it to the finished draft after copying.</string>
     <string name="preview_app_clean">1. Application after cleaning</string>
     <string name="preview_resp_clean">2. Response after cleaning</string>

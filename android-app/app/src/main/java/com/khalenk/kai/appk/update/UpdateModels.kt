@@ -50,6 +50,25 @@ object UpdateConfig {
     const val DEFAULT_DONATE_URL = "https://www.donationalerts.com/r/khalen_k"
 }
 
+/**
+ * «Административный иск в СМАС» временно на доработке (v1.0.9). Поле "smasDisabled" в version.json
+ * отражает переключатель в админ-панели ME на khalen-k.com (тот же флаг, что на сайте).
+ * Пока сайт ни разу не ответил — считается true (иски в СМАС недоступны).
+ */
+object SmasFlag {
+    const val DEFAULT = true
+
+    /** true / false из version.json; null — поля нет, оно не boolean или файл не JSON (ничего не меняем). */
+    fun parse(versionJson: String?): Boolean? {
+        val json = try {
+            JSONObject(versionJson ?: return null)
+        } catch (e: JSONException) {
+            return null
+        }
+        return json.opt("smasDisabled") as? Boolean
+    }
+}
+
 /** Ссылка на добровольную поддержку: удалённая (если годная) или [UpdateConfig.DEFAULT_DONATE_URL]. */
 object DonateLink {
     /** Необязательное поле "donateUrl": непустая https-ссылка с хостом, без логина/пароля, иначе null. */

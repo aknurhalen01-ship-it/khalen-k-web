@@ -570,7 +570,7 @@ app.include_router(seo_router)
 # ---------------------------------------------------------------- sleep mode (maintenance switch)
 # While it is on, every API call answers 503 except for the administrator's session. These stay
 # reachable so the page can show the stub and khalen can sign in from any device:
-SLEEP_OPEN_PATHS = {"/api/health", "/api/status", "/api/login", "/api/logout", "/api/me",
+SLEEP_OPEN_PATHS = {"/api/health", "/api/status", "/api/appk/version.json", "/api/login", "/api/logout", "/api/me",
                     "/api/sos/unsubscribe",      # unsubscribing must always work
                     "/api/telegram/webhook",     # …including /stop in the Telegram bot
                     # «SOS: Paws» works 24/7 — whatever SOS needs stays open while the rest of the site sleeps:
@@ -591,6 +591,20 @@ def set_sleep(enabled: bool) -> None:
     with db() as conn:
         conn.execute("INSERT INTO settings (key, value) VALUES ('sleep_mode', ?) "
                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", ("1" if enabled else "0",))
+
+
+def smas_disabled() -> bool:
+    """Administrative claims to the SMAS court are «under revision»: generated for the administrator only.
+    DEFAULT = disabled (no row in settings -> True); the switch in the admin panel ME stores '0' / '1'."""
+    with db() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'smas_disabled'").fetchone()
+    return row is None or row["value"] != "0"
+
+
+def set_smas_disabled(disabled: bool) -> None:
+    with db() as conn:
+        conn.execute("INSERT INTO settings (key, value) VALUES ('smas_disabled', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", ("1" if disabled else "0",))
 
 
 def _sleep_gate(request: Request) -> bool:
@@ -1434,7 +1448,8 @@ def save_legal_doc(user_id: int, title: str, authority: str, target: str, applic
 
 @app.get("/api/lawyer/config")
 def lawyer_config():
-    return {"ai": gemini.enabled(), "models": gemini.MODELS if gemini.enabled() else [], "keep": LEGAL_DOCS_KEEP}
+    return {"ai": gemini.enabled(), "models": gemini.MODELS if gemini.enabled() else [], "keep": LEGAL_DOCS_KEEP,
+            "smas_disabled": smas_disabled()}
 
 
 @app.post("/api/lawyer/analyze")
@@ -1468,6 +1483,10 @@ def _analyze_prepare(body: AnalyzeIn, user: sqlite3.Row) -> dict:
     the stream: 400 «law_need_text», 429 «ai_limit» — nothing charged, nothing stored)."""
     application, response = _clean(body.application), _clean(body.response)
     target = body.target_type if body.target_type in ("complaint", "smas", "application") else "complaint"
+    # SMAS claims «under revision»: refused BEFORE any AI call (nothing charged, nothing stored); the administrator
+    # keeps generating them; the eOtinish complaint and the first application are not affected
+    if target == "smas" and not is_admin_row(user) and smas_disabled():
+        raise CodedError(403, "smas_disabled", tr("smas_disabled"))
     # three scenarios: both documents (cross-check), the response only (subject restored from it), or a
     # document from scratch from the described situation (no response yet) — at least one text is needed
     if len(response) < 30 and len(application) < 30:
@@ -2180,14 +2199,43 @@ def attestation() -> dict:
 attestation()   # hash once at start-up
 
 
+# K-Ai APPK (Android) update manifest with the live SMAS switch. nginx serves /kai/appk/version.json from here;
+# the static file stays the base (versionCode, apkUrl, sha256, changelog …) and the nginx fallback.
+APPK_VERSION_FILE = os.path.join(os.environ.get("SEO_WEB_ROOT", "/var/www/html"), "kai", "appk", "version.json")
+
+
+@app.get("/api/appk/version.json")
+def appk_version():
+    try:
+        with open(APPK_VERSION_FILE, encoding="utf-8") as f:
+            manifest = json.load(f)
+        if not isinstance(manifest, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        raise HTTPException(404, "Not found")
+    manifest["smasDisabled"] = smas_disabled()
+    return JSONResponse(manifest, headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/api/status")
 def platform_status():
     """Public: lets the page decide whether to show the maintenance stub; plus the code attestation."""
-    return {"sleep": sleep_enabled(), "attestation": attestation()}
+    return {"sleep": sleep_enabled(), "smas_disabled": smas_disabled(), "attestation": attestation()}
 
 
 class SleepIn(BaseModel):
     enabled: bool
+
+
+class SmasIn(BaseModel):
+    disabled: bool
+
+
+@app.post("/api/admin/smas-mode")
+def admin_smas_mode(body: SmasIn, _admin: sqlite3.Row = Depends(admin_user)):
+    """ME: «Temporarily disable SMAS claim generation» (for everyone except the administrator)."""
+    set_smas_disabled(body.disabled)
+    return {"smas_disabled": smas_disabled()}
 
 
 @app.post("/api/admin/sleep-mode")

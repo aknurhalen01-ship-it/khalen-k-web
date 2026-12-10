@@ -35,6 +35,11 @@ class UiPrefs(private val prefs: SharedPreferences) {
             }
         }
 
+    /** «Иски в СМАС на доработке» из последнего version.json; до первого ответа сайта — true. */
+    var smasDisabled: Boolean
+        get() = prefs.getBoolean(KEY_SMAS, com.khalenk.kai.appk.update.SmasFlag.DEFAULT)
+        set(value) { prefs.edit().putBoolean(KEY_SMAS, value).apply() }
+
     /** Ключи прежних версий (выбор «OAuth или ключ») больше не используются. */
     fun purgeLegacy() {
         if (prefs.contains(KEY_PREFER_KEY_LEGACY)) prefs.edit().remove(KEY_PREFER_KEY_LEGACY).apply()
@@ -46,6 +51,7 @@ class UiPrefs(private val prefs: SharedPreferences) {
         private const val KEY_LANG = "lang"
         private const val KEY_TERMS = "terms_accepted_v1"
         private const val KEY_PUBLIC = "public_api_key"
+        private const val KEY_SMAS = "smas_disabled"
         private const val KEY_PREFER_KEY_LEGACY = "prefer_api_key"
     }
 }

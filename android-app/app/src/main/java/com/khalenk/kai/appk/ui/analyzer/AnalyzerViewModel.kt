@@ -61,6 +61,13 @@ interface AnalyzerEnvironment {
     val lang: String
     val locked: StateFlow<Boolean>
     val cleanDispatcher: CoroutineDispatcher
+
+    /** «Административный иск в СМАС» временно на доработке ("smasDisabled" в version.json; по умолчанию true). */
+    val smasDisabled: StateFlow<Boolean> get() = SMAS_DISABLED_DEFAULT
+
+    companion object {
+        val SMAS_DISABLED_DEFAULT: StateFlow<Boolean> = MutableStateFlow(true)
+    }
 }
 
 @HiltViewModel
@@ -81,6 +88,15 @@ class AnalyzerViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             env.locked.collect { locked -> _state.update { it.copy(locked = locked) } }
+        }
+        viewModelScope.launch {
+            env.smasDisabled.collect { off ->
+                _state.update {
+                    // выбранный ранее иск в СМАС заменяется жалобой в eOtinish, пока СМАС на доработке
+                    val target = if (off && it.target == Prompts.Target.SMAS) Prompts.Target.COMPLAINT else it.target
+                    it.copy(smasDisabled = off, target = target)
+                }
+            }
         }
     }
 
@@ -285,7 +301,9 @@ class AnalyzerViewModel @Inject constructor(
     fun setAuthority(v: String) = _state.update { it.copy(authority = v) }
     fun setAppealDate(v: String) = _state.update { it.copy(appealDate = v) }
     fun setResponseDate(v: String) = _state.update { it.copy(responseDate = v) }
-    fun setTarget(t: Prompts.Target) = _state.update { it.copy(target = t) }
+    fun setTarget(t: Prompts.Target) = _state.update {
+        if (t == Prompts.Target.SMAS && it.smasDisabled) it else it.copy(target = t)
+    }
 
     // ---------------------------------------------------------------- разбор
     /**
@@ -346,6 +364,10 @@ class AnalyzerViewModel @Inject constructor(
         val response = if (resp.length >= MIN_TEXT) resp else ""
         if (response.isEmpty() && application.length < MIN_TEXT) {
             _state.update { it.copy(formMessage = FormMessage.NEED_EITHER) }
+            return
+        }
+        if (s.target == Prompts.Target.SMAS && s.smasDisabled) {      // страховка: иск в СМАС не генерируется
+            _state.update { it.copy(target = Prompts.Target.COMPLAINT) }
             return
         }
         _state.update { it.copy(formMessage = null) }

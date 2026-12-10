@@ -310,6 +310,14 @@ MESSAGES = {
         "ru": "Ваш вопрос не относится к обжалованию ответа госоргана.",
         "en": "Your question is not about appealing a reply from a state body.",
     },
+    "smas_disabled": {
+        "kk": "Мамандандырылған ауданаралық әкімшілік сотқа (МАӘС) әкімшілік талап арыз жасау уақытша пысықталуда. "
+              "eOtinish арқылы шағым немесе бастапқы өтініш дайындауға болады.",
+        "ru": "Генерация административных исков в СМАС временно на доработке. Пока можно подготовить жалобу "
+              "через eOtinish или первичное обращение.",
+        "en": "Generating administrative claims to the SIAC is temporarily under revision. You can still "
+              "prepare an eOtinish complaint or a first application.",
+    },
     "law_need_text": {
         "kk": "Мемлекеттік орган жауабының мәтінін қосыңыз немесе жағдайды сипаттаңыз (кемінде екі сөйлем)",
         "ru": "Добавьте текст ответа госоргана или опишите ситуацию (минимум пару предложений)",

@@ -41,6 +41,9 @@
 в Google Gemini API напрямую уходит только обезличенный текст, архив разборов хранится только на устройстве.
 Разрешения — только сеть и установка обновления; нет доступа к контактам, геолокации, камере, нет трекеров.
 
+- Актуальная версия: **v1.0.9** (versionCode 10). Административные иски в СМАС временно на доработке: в приложении
+  и на сайте они включаются одним переключателем в админ-панели ME (поле `smasDisabled` в
+  `/kai/appk/version.json`), без перевыпуска APK. Жалоба в eOtinish и первичное обращение работают.
 - Исходный код: [`android-app/`](android-app/) (тексты промпта заменены заглушками — закрытая часть Open Core)
 - Скачать APK: **https://khalen-k.com/kai/appk/** · [GitHub Releases](../../releases/latest)
 
@@ -65,7 +68,7 @@
 `backend/tests/` · `web/` — SPA · `android-app/` — Android K-Ai APPK (Kotlin) · `docs/` — техпаспорт · `deploy/` — nginx, systemd, скрипты деплоя, VPN; подробности — [deploy/README.md](deploy/README.md).
 
 ```bash
-python -m pytest -q backend/tests/pytest_suite.py      # 19 наборов самопроверок
+python -m pytest -q backend/tests/pytest_suite.py      # 20 наборов самопроверок
 ```
 
 ---
@@ -112,6 +115,9 @@ A free app with no account and no Khalen K servers: PDFs are read and anonymised
 text goes directly to the Google Gemini API, and the analysis archive stays on the device. Permissions: network
 and update installation only — no contacts, location, camera or trackers.
 
+- Current version: **v1.0.9** (versionCode 10). Administrative claims to the SIAC (SMAS) are temporarily under
+  revision: on the site and in the app they are switched by one toggle in the admin panel ME (`smasDisabled` in
+  `/kai/appk/version.json`), with no new APK. The eOtinish complaint and the first application keep working.
 - Source code: [`android-app/`](android-app/) (prompt texts replaced by placeholders — the closed part of Open Core)
 - Download the APK: **https://khalen-k.com/kai/appk/** · [GitHub Releases](../../releases/latest)
 
