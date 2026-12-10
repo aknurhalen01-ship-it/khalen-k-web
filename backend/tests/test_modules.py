@@ -327,6 +327,12 @@ nginx = open(os.path.join(_paths.WEB, "..", "deploy", "nginx", "khalen-app.conf"
 card = html[html.index('href="/kai/appk/"') - 120: html.index('href="/kai/appk/"') + 900]
 check("home: the K-Ai APPK card links to its description page with the same «In development · Soon» badge as K-Chat",
       "eco-dl-soon" in card and 'data-i18n="eco.apk.soon"' in card and "eco-apk-badge" not in html and "Android · APK" not in html, card)
+kc = html[html.index('href="/kchat/"') - 120: html.index('href="/kchat/"') + 900]
+check("home: the K-Chat card is a link to /kchat/ too, same «soon» badge, no longer a disabled group",
+      "eco-dl-soon eco-dl-page" in kc and 'data-i18n="eco.apk.soon"' in kc and 'aria-disabled="true"' not in html, kc)
+check("/kchat/ keeps its plaque, nginx keeps 403 for the K-Chat APK",
+      "kc-soon" in open(os.path.join(_paths.WEB, "kchat", "index.html"), encoding="utf-8").read()
+      and "return 403;" in nginx[nginx.index("location ^~ /kchat/"):nginx.index("location = /kai/appk {")])
 check("home: no direct .apk link anywhere on the page", ".apk\"" not in html and ".apk'" not in html)
 check("i18n: eco.apk.kaiSoon / new eco.apk.note in KZ / RU / EN",
       "'eco.apk.kaiSoon': { kk: " in i18n and "Нажмите «Скачать»" not in i18n and "нажмите «Скачать»" not in i18n)
