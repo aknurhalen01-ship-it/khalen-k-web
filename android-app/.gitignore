@@ -1,0 +1,16 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+# Ключ подписи и пароли к нему — никогда не коммитить
+keystore.properties
+kchat-release.jks
+*.jks
+*.keystore
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk

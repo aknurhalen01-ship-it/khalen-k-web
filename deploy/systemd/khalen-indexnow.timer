@@ -1,0 +1,14 @@
+# /etc/systemd/system/khalen-indexnow.timer
+# Every 6 hours (00:17, 06:17, 12:17, 18:17 UTC ± 10 min); a run missed while the server was off happens at boot.
+#   systemctl enable --now khalen-indexnow.timer      systemctl list-timers khalen-indexnow.timer
+[Unit]
+Description=IndexNow ping for khalen-k.com every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:17:00
+RandomizedDelaySec=10min
+Persistent=true
+Unit=khalen-indexnow.service
+
+[Install]
+WantedBy=timers.target

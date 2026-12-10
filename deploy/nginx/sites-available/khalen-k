@@ -1,0 +1,61 @@
+# Final config: everything goes to https://khalen-k.com
+
+# HTTP (domain, www and bare IP): ACME challenges, otherwise redirect to HTTPS apex.
+server {
+    include /etc/nginx/khalen-nolog.conf;
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    server_tokens off;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type text/plain;
+    }
+
+    location / {
+        return 301 https://khalen-k.com$request_uri;
+    }
+}
+
+# HTTPS for unknown names / bare IP: refuse the TLS handshake instead of serving a mismatched cert.
+server {
+    include /etc/nginx/khalen-nolog.conf;
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    ssl_reject_handshake on;
+}
+
+# https://www.khalen-k.com -> https://khalen-k.com
+server {
+    include /etc/nginx/khalen-nolog.conf;
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name www.khalen-k.com;
+    server_tokens off;
+    include /etc/nginx/khalen-tls.conf;
+    return 301 https://khalen-k.com$request_uri;
+}
+
+# The site
+server {
+    include /etc/nginx/khalen-nolog.conf;
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name khalen-k.com;
+    include /etc/nginx/khalen-tls.conf;
+
+    # SEO add-on (backend/seo.py): sitemap + pre-rendered public pages. Only these paths; "/", "/api/", static
+    # files and /family-sos/ keep their own locations in khalen-app.conf. Roll back: delete this block, reload.
+    location = /sitemap.xml   { limit_req zone=khalen_api burst=20 nodelay; proxy_pass http://127.0.0.1:8000; include /etc/nginx/khalen-seo-proxy.conf; }
+    location = /arnur         { limit_req zone=khalen_api burst=20 nodelay; proxy_pass http://127.0.0.1:8000; include /etc/nginx/khalen-seo-proxy.conf; }
+    location ^~ /arnur/       { limit_req zone=khalen_api burst=20 nodelay; proxy_pass http://127.0.0.1:8000; include /etc/nginx/khalen-seo-proxy.conf; }
+    location = /victories     { limit_req zone=khalen_api burst=20 nodelay; proxy_pass http://127.0.0.1:8000; include /etc/nginx/khalen-seo-proxy.conf; }
+    location ^~ /victories/   { limit_req zone=khalen_api burst=20 nodelay; proxy_pass http://127.0.0.1:8000; include /etc/nginx/khalen-seo-proxy.conf; }
+    location = /sos/reports   { limit_req zone=khalen_api burst=20 nodelay; proxy_pass http://127.0.0.1:8000; include /etc/nginx/khalen-seo-proxy.conf; }
+    location ^~ /sos/report/  { limit_req zone=khalen_api burst=20 nodelay; proxy_pass http://127.0.0.1:8000; include /etc/nginx/khalen-seo-proxy.conf; }
+
+    include /etc/nginx/khalen-app.conf;
+}

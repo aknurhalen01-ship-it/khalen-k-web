@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 10+: запрет системного Force Dark (и «тёмного режима» оболочек MIUI / One UI), который
+         перекрашивал бы уже тёмные экраны и мог давать тёмный текст на тёмном фоне. -->
+    <style name="Theme.Kai" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/kai_bg</item>
+        <item name="android:colorBackground">@color/kai_bg</item>
+        <item name="android:textColorPrimary">@color/kai_fg</item>
+        <item name="android:statusBarColor">@color/kai_bg</item>
+        <item name="android:navigationBarColor">@color/kai_card</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">@color/kai_accent</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

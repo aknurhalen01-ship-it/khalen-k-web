@@ -1,0 +1,77 @@
+{
+  "inbounds": [
+    {
+      "port": 54321,
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "flow": "xtls-rprx-vision",
+            "id": "<CLIENT_UUID_1>"
+          },
+          {
+            "flow": "xtls-rprx-vision",
+            "id": "<CLIENT_UUID_2>"
+          },
+          {
+            "flow": "xtls-rprx-vision",
+            "id": "<CLIENT_UUID_3>"
+          },
+          {
+            "flow": "xtls-rprx-vision",
+            "id": "<CLIENT_UUID_4>"
+          }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "realitySettings": {
+          "dest": "ya.ru:443",
+          "privateKey": "<PRIVATE_KEY>",
+          "serverNames": [
+            "ya.ru"
+          ],
+          "shortIds": [
+            "<SHORT_ID>"
+          ]
+        },
+        "security": "reality"
+      }
+    }
+  ],
+  "log": {
+    "loglevel": "error"
+  },
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "tag": "direct"
+    },
+    {
+      "tag": "warp",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.29.172.1",
+            "port": 40000
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "domain": [
+          "domain:pornhub.com",
+          "domain:phncdn.com"
+        ],
+        "outboundTag": "warp"
+      }
+    ]
+  }
+}

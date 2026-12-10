@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Allow: /arnur
+Allow: /victories
+Allow: /sos/reports
+Disallow: /api/
+Disallow: /family-sos/
+Disallow: /local-ai/
+Disallow: /m/
+Sitemap: https://khalen-k.com/sitemap.xml

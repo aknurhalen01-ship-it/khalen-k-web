@@ -1,0 +1,29 @@
+# /etc/systemd/system/khalen-indexnow.service
+# Tells IndexNow (Bing, Yandex, Seznam, Naver …) about the URLs of https://khalen-k.com/sitemap.xml — only when
+# the sitemap changed since the last accepted submission (SHA-256 in /var/lib/khalen-indexnow/sitemap.sha256).
+# Started by khalen-indexnow.timer every 6 hours. Separate from khalen-backend: it cannot block or restart the site.
+# Run by hand:  systemctl start khalen-indexnow.service && journalctl -u khalen-indexnow -n 5
+[Unit]
+Description=IndexNow ping for khalen-k.com (only if sitemap.xml changed)
+After=network-online.target khalen-backend.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=khalen
+Group=khalen
+ExecStart=/opt/khalen-k/backend/venv/bin/python /opt/khalen-k/backend/ping_indexnow.py --if-changed
+StateDirectory=khalen-indexnow
+StateDirectoryMode=0750
+TimeoutStartSec=120
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictSUIDSGID=yes
+LockPersonality=yes

@@ -1,0 +1,6 @@
+{
+  "server_url": "https://khalen-k.com",
+  "receiver_token": "PASTE_FAMILY_RECEIVER_TOKEN_HERE (from /opt/khalen-k/.env)",
+  "quick_replies": ["Уже еду", "Звоню", "Всё хорошо, понял"],
+  "sound": true
+}

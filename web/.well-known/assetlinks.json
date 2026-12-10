@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.khalenk.app",
+      "sha256_cert_fingerprints": [
+        "8D:EE:DE:AC:87:C4:CE:C3:9A:B7:1D:32:34:98:21:E9:92:6D:84:1E:60:00:DE:D3:3B:36:2C:DB:73:A6:2B:F0"
+      ]
+    }
+  }
+]

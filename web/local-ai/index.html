@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1117">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Local AI — юридический ИИ-ассистент на домашней GTX 1060 — Khalen K</title>
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/local-ai/local-ai.css?v=11">
+  <script src="/local-ai/local-ai.js?v=11" defer></script>
+</head>
+<body>
+<div class="la-app" id="laApp">
+  <!-- 1. Верхняя панель -->
+  <header class="la-top">
+    <div class="la-brand">
+      <a class="la-logo" href="https://khalen-k.com/" title="На главную khalen-k.com">
+        <span class="la-logo-mark" aria-hidden="true">K</span>
+        <span class="la-logo-text">Local AI <span class="la-dim">· Khalen K</span></span>
+      </a>
+      <button type="button" class="la-status checking" id="laStatus" title="Проверить узел ещё раз">
+        <span class="la-dot" aria-hidden="true"></span><span id="laStatusText">Проверка…</span>
+      </button>
+    </div>
+
+    <nav class="la-tabs" role="radiogroup" aria-label="Режим" data-name="mode">
+      <button type="button" role="radio" data-value="qa" aria-checked="true">Консультация</button>
+      <button type="button" role="radio" data-value="chat" aria-checked="false">Диалог<span class="la-long"> с ИИ-агентом</span></button>
+      <button type="button" role="radio" data-value="draft" aria-checked="false">Черновик<span class="la-long"> документа</span></button>
+    </nav>
+
+    <div class="la-top-tools">
+      <div class="la-mini-seg" role="radiogroup" aria-label="Язык диалога" data-name="ui_lang" id="laUiLang">
+        <button type="button" role="radio" data-value="ru" aria-checked="true">RU</button>
+        <button type="button" role="radio" data-value="kz" aria-checked="false">ҚАЗ</button>
+      </div>
+      <label class="la-select-wrap"><span class="la-sr">Сфера</span>
+        <select id="laProfile" aria-label="Сфера">
+          <option value="legal">Право РК · 6 кодексов</option>
+          <option value="edu">Образование</option>
+          <option value="media">Медиа</option>
+        </select>
+      </label>
+      <button type="button" class="la-new" id="laNewChat" title="Новый чат: память вкладки очищается">
+        <span aria-hidden="true">+</span><span class="la-new-text"> Новый чат</span></button>
+    </div>
+  </header>
+
+  <!-- 2. Лента сообщений -->
+  <main class="la-scroll" id="laScroll">
+    <div class="la-stream">
+      <section class="la-welcome" id="laWelcome">
+        <div class="la-welcome-mark" aria-hidden="true">⚖</div>
+        <h1>Юридический ИИ-ассистент по законам РК <span class="la-dim">(Әділет)</span></h1>
+        <p class="la-welcome-sub">Локальная модель qwen2.5 3B на домашней GTX 1060 и база из 6 кодексов и законов с официальными
+          текстами Әділет на русском и казахском. Без облака: запросы не сохраняются.</p>
+        <div class="la-cards" id="laCards"></div>
+      </section>
+      <ol class="la-thread" id="laThread" aria-live="polite"></ol>
+    </div>
+  </main>
+
+  <!-- 3. Поле ввода -->
+  <footer class="la-composer-wrap">
+    <form class="la-composer" id="laForm" autocomplete="off">
+      <div class="la-offline-note" id="laOffline" hidden>
+        Домашний компьютер с GTX 1060 сейчас выключен — отправить запрос нельзя. Нажмите на статус узла вверху, когда он снова будет online.
+      </div>
+      <div class="la-input">
+        <label for="laQ" class="la-sr">Сообщение</label>
+        <textarea id="laQ" rows="1" maxlength="2000" placeholder="Спросите о своих правах или опишите ситуацию..."></textarea>
+        <button type="submit" class="la-send" id="laGo" aria-label="Отправить" title="Отправить (Enter)">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none"
+            stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div class="la-under">
+        <span class="la-disclaimer">Не юридическая консультация — сверяйте нормы на adilet.zan.kz · Enter — отправить, Shift+Enter — новая строка</span>
+        <span class="la-token" id="laTokenBox" hidden><label for="laTok">X-Node-Token</label>
+          <input id="laTok" type="password" placeholder="токен узла"></span>
+        <div class="la-mini-seg small" role="radiogroup" aria-label="Вывод" data-name="lang" id="laLang">
+          <button type="button" role="radio" data-value="both" aria-checked="true">RU + Эталонный KZ</button>
+          <button type="button" role="radio" data-value="ru" aria-checked="false">Только RU</button>
+        </div>
+      </div>
+    </form>
+  </footer>
+</div>
+
+<!-- Боковая панель эталонов Әділет -->
+<div class="la-backdrop" id="laBackdrop" hidden></div>
+<aside class="la-drawer" id="laDrawer" aria-hidden="true" aria-labelledby="laDrawerTitle" role="dialog" tabindex="-1">
+  <div class="la-drawer-head">
+    <div>
+      <h2 id="laDrawerTitle">Ресми мәтін · Әділет</h2>
+      <p class="la-dim small">Дословный эталонный текст из ИПС «Әділет» · казахский и русский</p>
+    </div>
+    <button type="button" class="la-icon-btn" id="laDrawerClose" aria-label="Закрыть панель">✕</button>
+  </div>
+  <div class="la-drawer-body" id="laDrawerBody"></div>
+</aside>
+</body>
+</html>

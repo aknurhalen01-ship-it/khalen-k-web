@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Только тёмная тема: фон окна (виден до первого кадра Compose) и текст по умолчанию — из палитры khalen-k.com. -->
+    <style name="Theme.Kai" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/kai_bg</item>
+        <item name="android:colorBackground">@color/kai_bg</item>
+        <item name="android:textColorPrimary">@color/kai_fg</item>
+        <item name="android:statusBarColor">@color/kai_bg</item>
+        <item name="android:navigationBarColor">@color/kai_card</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">@color/kai_accent</item>
+    </style>
+</resources>

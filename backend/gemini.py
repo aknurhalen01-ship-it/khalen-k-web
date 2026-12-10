@@ -1,0 +1,595 @@
+"""Google Gemini (generateContent) for the AI Response Analyzer «ИИ-анализатор отписок (АППК РК)».
+
+* Only ANONYMISED texts reach this module: the browser cleans them (pdf.js + PII shredder) and the
+  server cleans them again (pii.scrub_pii) before calling Google — and once more on every field the model
+  returns (finalize(..., clean=app._clean)) before it is shown or stored.
+* STRICTLY AI ONLY: there is no local, keyword or template substitute anywhere. GEMINI_API_KEY empty ->
+  enabled() is False; that, like any failure of the chain, makes analyze() return None and the endpoint
+  answers HTTP 503 «ai_unavailable» (nothing stored, the daily limit not charged).
+* SINGLE-PASS (Free Tier friendly): ONE deterministic generateContent call per analysis does everything — the
+  scope decision (in_scope / out_of_scope + area), the facts as the demand-by-demand matrix («требование ->
+  ответ -> вердикт»), the 7 legal checks, the classification by the Adilet database, the analysis, the violated
+  articles with adilet.zan.kz links and the draft (eOtinish complaint, SMAS claim or a first application).
+  Structured Output (responseMimeType application/json + the full responseSchema; the schema is NOT repeated in
+  the prompt), deterministic config (temperature 0.0, topP 0.1, topK 1; no frequencyPenalty / presencePenalty —
+  rejected with HTTP 400 by Gemini 3.6+).
+* Model chain (MODELS): GEMINI_LITE_MODEL (gemini-3.5-flash-lite: fast, stable on the Free Tier, no «high demand»
+  503) -> GEMINI_MODEL (gemini-3.8-flash) -> GEMINI_FALLBACK_MODEL (gemini-4-hydrogen); the limited 2.5 series is
+  never used. NO blind repeats: 429 / 503 / a connection error / a timeout / an unusable answer -> the next model
+  at once, without a pause (a repeat would only burn the per-minute quota). One attempt: GEMINI_TIMEOUT (35 s).
+* Route: ONLY through GEMINI_PROXY_URL (Cloudflare WARP, socks5://127.0.0.1:40000). There is no direct fallback:
+  from the server's own IP Google always answers 400 FAILED_PRECONDITION «User location is not supported».
+* Server-side guarantees (finalize): adilet_url validated (APPC -> the canonical K2000000350 URL in the
+  user's language; other acts only as adilet.zan.kz/<lang>/docs/<ID>, otherwise an adilet.zan.kz search
+  URL); the draft's FIRST line is the mandatory AI marking (Art. 21 of Law of the RK No. 230-VIII «On
+  Artificial Intelligence»); empty «Дата / Подпись» fields are removed (filed
+  electronically, signed with the EDS — Art. 93, 131 APPC RK); old product names are replaced.
+* Zero-Log: only the model name, the stage and the HTTP status are printed — never a prompt or an answer.
+  The key travels in the x-goog-api-key header, never in a URL.
+* GEMINI_PROXY_URL (optional): the Gemini requests — and only they — go through this proxy.
+* The whole run stays within GEMINI_BUDGET (120 s; nginx waits 140 s on /api/lawyer/analyze-stream). If every
+  model on every route failed, analyze() returns None -> an honest 503 «ai_unavailable» (nothing stored, the
+  daily limit not charged)."""
+import json
+import os
+import re
+import time
+from urllib.parse import quote, urlsplit
+
+import httpx
+
+API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+# The chain (December 2026, Google AI Studio; the limited 2.5 series is not used):
+#   1. gemini-3.5-flash-lite — fast and stable, the largest Free Tier quota, no «high demand» 503 (GEMINI_LITE_MODEL);
+#   2. gemini-3.8-flash      — the fast series-3 model, often overloaded on the Free Tier (GEMINI_MODEL);
+#   3. gemini-4-hydrogen     — the reserve when both are temporarily unavailable (GEMINI_FALLBACK_MODEL).
+LITE_MODEL = "gemini-3.5-flash-lite"
+MODELS = [m for m in dict.fromkeys([
+    os.environ.get("GEMINI_LITE_MODEL", "").strip() or LITE_MODEL,
+    os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.8-flash",
+    os.environ.get("GEMINI_FALLBACK_MODEL", "").strip() or "gemini-4-hydrogen",
+]) if m and not m.startswith("gemini-2.")]
+TIMEOUT = float(os.environ.get("GEMINI_TIMEOUT", "35"))   # one attempt: an overloaded model must not hold the user
+BUDGET = float(os.environ.get("GEMINI_BUDGET", "120"))    # the whole run, 3 × 35 s fits (nginx waits 140 s)
+SWITCH_STATUSES = {429, 503}                               # quota / overload: the next model, never a repeat
+# Optional egress proxy ONLY for the Gemini calls (e.g. a local Cloudflare WARP SOCKS5 proxy,
+# socks5://127.0.0.1:40000) — the rest of the server keeps its own route.
+PROXY = os.environ.get("GEMINI_PROXY_URL", "").strip() or None
+DIRECT = "direct"
+_DEFAULT = object()
+_transport = None                       # tests plug an httpx.MockTransport in here
+
+
+def _client(timeout: float | None = None, proxy=_DEFAULT) -> httpx.AsyncClient:
+    if _transport is not None:
+        return httpx.AsyncClient(timeout=timeout or TIMEOUT, transport=_transport)
+    return httpx.AsyncClient(timeout=timeout or TIMEOUT, proxy=PROXY if proxy is _DEFAULT else proxy)
+
+
+def routes() -> list[str | None]:
+    """ONLY the proxy (WARP) when configured — the direct route is geo-blocked by Google (400 FAILED_PRECONDITION).
+    Without GEMINI_PROXY_URL (development) the one route is the direct one."""
+    return [PROXY] if PROXY else [None]
+
+
+LANG_NAMES = {"kk": "казахском (қазақ тілі)", "ru": "русском", "en": "английском (English)"}
+
+# Art. 21 of Law No. 230-VIII: the AI marking INSIDE the draft itself — it is copied together with the text,
+# so the applicant sees it while proof-reading and deletes it personally before signing with the EDS.
+SERVICE_LINE = {
+    "ru": "[Справочный проект подготовлен с помощью ИИ-анализатора отписок Khalen K (ст. 21 Закона РК № 230-VIII) — "
+          "внимательно проверьте текст и удалите эту служебную строку перед подписанием ЭЦП]",
+    "kk": "[Анықтамалық жоба Khalen K жауаптарды ЖИ-талдағышының көмегімен дайындалды (ҚР № 230-VIII Заңының 21-бабы) — "
+          "ЭЦҚ-мен қол қояр алдында мәтінді мұқият тексеріп, осы қызметтік жолды өшіріңіз]",
+    "en": "[Reference draft prepared using Khalen K AI Response Analyzer (Art. 21 of Law of RK No. 230-VIII) — "
+          "review carefully and remove this service line before signing with EDS]",
+}
+# Art. 21 of Law No. 230-VIII: the hardcoded AI notice that opens EVERY copied / downloaded / archived analysis.
+# A code constant (the same wording as «ai.mark» in web/i18n.js), added after the model's text is processed,
+# so neither the model's answer nor a failed generation can remove or rewrite it.
+AI_NOTICE = {
+    "kk": "🤖 Мәтінді жасанды интеллект жасаған («Жасанды интеллект туралы» ҚР 2025 жылғы 17 қарашадағы № 230-VIII "
+          "Заңының 21-бабы). Анықтамалық сипатта, заң консультациясы емес.",
+    "ru": "🤖 Текст сгенерирован искусственным интеллектом (ст. 21 Закона РК от 17.11.2025 № 230-VIII «Об искусственном "
+          "интеллекте»). Носит справочный характер и не является юридической консультацией.",
+    "en": "🤖 Generated by artificial intelligence (Art. 21 of RK Law No. 230-VIII of 17.11.2025 “On Artificial "
+          "Intelligence”). For reference only; not legal advice.",
+}
+# lines that must never end up in a draft filed via eOtinish / the Court Office (signed with the EDS,
+# the portal adds the date): empty «Date / Signature / Full name / Signature» fields
+_SIGN_WORDS = re.compile(r"дата|күні|date|подпись|қолы|signature|фио|т\.\s*а\.\s*ә\.?|full\s+name", re.IGNORECASE)
+_SIGN_FILLER = re.compile(r"[\s_:.\-–—/\\|*]+|\[[^\]]{0,20}\]")
+# old product names (the AI must call the service only «ИИ-анализатор отписок» / «Режим ИИ»)
+_OLD_NAME_RX = re.compile(r"(?:ИИ|ЖИ|AI)[\s\-‑–]*(?:юрист|заңгер|lawyer)\w*", re.IGNORECASE)
+NEW_NAME = {"ru": "ИИ-анализатор отписок", "kk": "Жауаптарды ЖИ-талдағыш", "en": "AI Response Analyzer"}
+# a service line in any language, also slightly re-worded by the model -> removed before the canonical one is put first
+_SERVICE_RX = re.compile(r"^\s*\[(?:Справочный проект|Анықтамалық жоба|Reference draft)[^\]]*\]\s*$", re.IGNORECASE)
+
+
+def _is_sign_line(line: str) -> bool:
+    """«Дата: ________   Подпись: ________», «ФИО / Подпись», «Date: [date]  Signature: ___» — only labels and
+    blanks. «Дата обращения: [дата]» or «Дата: 12.03.2026» carry content and stay."""
+    if not _SIGN_WORDS.search(line):
+        return False
+    return not _SIGN_FILLER.sub("", _SIGN_WORDS.sub("", line))
+
+
+def strip_service(text: str) -> str:
+    """Drops empty «Дата / Подпись» fields (signed with the EDS, dated by the portal) from a generated text."""
+    out = [ln for ln in text.splitlines() if not _is_sign_line(ln)]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
+def rename(text: str, lang: str) -> str:
+    """Old product names -> «ИИ-анализатор отписок» (in the user's language)."""
+    return _OLD_NAME_RX.sub(NEW_NAME.get(lang, NEW_NAME["ru"]), text)
+
+
+ADILET_RU = "https://adilet.zan.kz/rus/docs/K2000000350"
+ADILET_KZ = "https://adilet.zan.kz/kaz/docs/K2000000350"
+ADILET_EN = "https://adilet.zan.kz/eng/docs/K2000000350"
+APPC_URL = {"ru": ADILET_RU, "kk": ADILET_KZ, "en": ADILET_EN}
+SOURCES = {
+    "kk": f"📚 Құқықтық негіз: ҚР Әкімшілік рәсімдік-процестік кодексі, 2020 жылғы 29 маусымдағы № 350-VI "
+          f"(«Әділет» НҚА АЖ): {ADILET_KZ} · {ADILET_RU}",
+    "ru": f"📚 Правовая база: Административный процедурно-процессуальный кодекс РК от 29.06.2020 № 350-VI "
+          f"(ИПС «Әділет»): {ADILET_RU} · {ADILET_KZ}",
+    "en": f"📚 Legal basis: Administrative Procedural and Process-Related Code of the RK of 29.06.2020 No. 350-VI "
+          f"(Adilet legal database): {ADILET_RU} · {ADILET_KZ}",
+}
+
+# ---------------------------------------------------------------- adilet.zan.kz link validator
+_APPC_RX = re.compile(r"АППК|ӘРПК|процедурно-процессуальн|рәсімдік-процестік|administrative\s+procedur|\bAPPC\b|"
+                      r"K2000000350", re.IGNORECASE)
+# a document of the Adilet database: /rus|kaz|eng/docs/<one letter + 9–10 digits [+ «_»]>, e.g. K2000000350,
+# Z1500000401, V2000021498, Z010000148_ — nothing else (no query, no fragment, no other host)
+_ADILET_DOC_RX = re.compile(r"^/(rus|kaz|eng)/docs/([A-Z][0-9]{9,10}_?)/?$")
+_URL_LANG = {"ru": "rus", "kk": "kaz", "en": "rus"}       # most acts other than the APPC have no English text
+
+
+_FOREIGN_RX = re.compile(r"Федеральн|Российск\w*\s+Федерац|\bРФ\b|Russian\s+Federation|Ресей", re.IGNORECASE)
+
+
+def _foreign(act_name: str) -> bool:
+    """An act of the Russian Federation (or another state) — never shown, whatever the model says."""
+    return bool(_FOREIGN_RX.search(act_name or ""))
+
+
+def adilet_search(query: str, lang: str) -> str:
+    q = re.sub(r"\s+", " ", query or "").strip()[:120] or "Административный процедурно-процессуальный кодекс"
+    return f"https://adilet.zan.kz/{_URL_LANG.get(lang, 'rus')}/search/docs/fulltext={quote(q, safe='')}"
+
+
+def adilet_url(url: str, act_name: str, lang: str) -> str:
+    """The only links that reach the user: APPC -> the canonical URL in the user's language; another act ->
+    its adilet.zan.kz document URL if it is well-formed, else an adilet.zan.kz full-text search for the act."""
+    url, act_name = (url or "").strip(), (act_name or "").strip()
+    if _APPC_RX.search(act_name) or "K2000000350" in url:
+        return APPC_URL.get(lang, ADILET_RU)
+    try:
+        u = urlsplit(url)
+        ok = (u.scheme in ("https", "http") and u.hostname == "adilet.zan.kz" and u.port is None
+              and not u.username and not u.password and not u.query and not u.fragment)
+        m = _ADILET_DOC_RX.match(u.path) if ok else None
+    except ValueError:
+        m = None
+    if m:
+        return f"https://adilet.zan.kz/{m.group(1)}/docs/{m.group(2)}"
+    return adilet_search(act_name, lang)
+
+
+# ---------------------------------------------------------------- Structured Output: schemas + config
+AREAS = ("criminal", "labour", "offences", "land", "tax", "civil")
+_STATUS = {"type": "STRING", "enum": ["in_scope", "out_of_scope"]}
+_AREA = {"type": "STRING", "enum": ["none", *AREAS]}
+
+# the checks the MODEL performs on every run (no keyword heuristics on the server); the server keeps them in
+# this order and marks a check the model skipped as «not_checked» — never as passed
+CHECKS = ("competence", "deadlines", "hearing", "act_requisites", "jurisdiction", "pretrial", "wording_risk")
+CHECK_STATUSES = ("ok", "violation", "risk", "not_applicable", "insufficient_data")
+VERDICTS = ("answered", "formal", "ignored", "substituted", "not_applicable")
+RESULT_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "status": _STATUS,
+        "area": _AREA,
+        "subject": {"type": "STRING"},
+        "demand_matrix": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {"demand": {"type": "STRING"}, "response": {"type": "STRING"},
+                               "verdict": {"type": "STRING", "enum": list(VERDICTS)}},
+                "required": ["demand", "response", "verdict"],
+                "propertyOrdering": ["demand", "response", "verdict"],
+            },
+        },
+        "checks": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {"check": {"type": "STRING", "enum": list(CHECKS)},
+                               "status": {"type": "STRING", "enum": list(CHECK_STATUSES)},
+                               "finding": {"type": "STRING"}},
+                "required": ["check", "status", "finding"],
+                "propertyOrdering": ["check", "status", "finding"],
+            },
+        },
+        "classification": {
+            "type": "OBJECT",
+            "properties": {"category": {"type": "STRING"}, "branch": {"type": "STRING"},
+                           "adilet_section": {"type": "STRING"}},
+            "required": ["category", "branch", "adilet_section"],
+            "propertyOrdering": ["category", "branch", "adilet_section"],
+        },
+        "analysis": {"type": "STRING"},
+        "articles": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {"act_name": {"type": "STRING"}, "article": {"type": "STRING"},
+                               "violation_reason": {"type": "STRING"}, "adilet_url": {"type": "STRING"}},
+                "required": ["act_name", "article", "violation_reason", "adilet_url"],
+                "propertyOrdering": ["act_name", "article", "violation_reason", "adilet_url"],
+            },
+        },
+        "draft_document": {"type": "STRING"},
+    },
+    "required": ["status", "area", "subject", "demand_matrix", "checks", "classification", "analysis", "articles",
+                 "draft_document"],
+    "propertyOrdering": ["status", "area", "subject", "demand_matrix", "checks", "classification", "analysis",
+                         "articles", "draft_document"],
+}
+
+# Deterministic procedural auditor: no sampling freedom at all. NO frequencyPenalty / presencePenalty.
+GENERATION_CONFIG = {"temperature": 0.0, "topP": 0.1, "topK": 1}
+MAX_OUTPUT_TOKENS = 8192
+
+
+def generation_config(schema: dict | None = None) -> dict:
+    return {**GENERATION_CONFIG, "maxOutputTokens": MAX_OUTPUT_TOKENS,
+            "responseMimeType": "application/json", "responseSchema": schema or RESULT_SCHEMA}
+
+
+# ---------------------------------------------------------------- system prompts: NOT in the repository
+# The prompt texts (system prompt, target and scenario descriptions) are proprietary and live only on the server:
+# APPK_PROMPT_FILE (default /opt/khalen-k/prompts/appk_prompts.json, root:khalen 640). The format is in
+# backend/prompts.example.json: {"system": "... {target} {scenario} {lang} {service} ...",
+# "targets": {"complaint"|"smas"|"application": "..."}, "scenarios": {"both"|"response_only"|"from_scratch": "..."}}.
+# Without a valid file the analyzer reports itself unavailable — exactly as without an API key.
+PROMPT_FILE = os.environ.get("APPK_PROMPT_FILE", "/opt/khalen-k/prompts/appk_prompts.json")
+_TARGET_KEYS = ("complaint", "smas", "application")
+_SCENARIO_KEYS = ("both", "response_only", "from_scratch")
+_prompt_cache: dict = {}
+
+
+def prompts() -> dict | None:
+    """The prompt file, re-read when it changes; None if it is missing or malformed."""
+    try:
+        mtime = os.path.getmtime(PROMPT_FILE)
+        if _prompt_cache.get("mtime") != mtime:
+            with open(PROMPT_FILE, encoding="utf-8") as f:
+                d = json.load(f)
+            ok = (isinstance(d, dict) and isinstance(d.get("system"), str) and d["system"].strip()
+                  and isinstance(d.get("targets"), dict) and all(isinstance(d["targets"].get(k), str) for k in _TARGET_KEYS)
+                  and isinstance(d.get("scenarios"), dict)
+                  and all(isinstance(d["scenarios"].get(k), str) for k in _SCENARIO_KEYS))
+            _prompt_cache.update(mtime=mtime, data=d if ok else None)
+        return _prompt_cache["data"]
+    except (OSError, ValueError):
+        return None
+
+
+def system_prompt(target: str | None, scenario: str | None, lang_name: str, service: str) -> str:
+    p = prompts() or {}
+    t, sc = p.get("targets", {}), p.get("scenarios", {})
+    return p.get("system", "").format(target=t.get(target) or t.get("complaint", ""),
+                                      scenario=sc.get(scenario) or sc.get("both", ""), lang=lang_name, service=service)
+
+
+def scenario_of(application: str, response: str, target: str) -> str:
+    """both / response_only / from_scratch — from what the user actually uploaded (anonymised texts)."""
+    if target == "application" or len((response or "").strip()) < 30:
+        return "from_scratch"
+    return "both" if len((application or "").strip()) >= 30 else "response_only"
+
+
+def enabled() -> bool:
+    return bool(API_KEY) and prompts() is not None
+
+
+def _user_prompt(application: str, response: str, meta: dict) -> str:
+    parts = []
+    if meta.get("authority"):
+        parts.append(f"Госорган: {meta['authority']}")
+    if meta.get("appeal_date"):
+        parts.append(f"Дата обращения: {meta['appeal_date']}")
+    if meta.get("response_date"):
+        parts.append(f"Дата ответа: {meta['response_date']}")
+    head = "\n".join(parts)
+    scenario = meta.get("scenario") or "both"
+    app_title = ("ОПИСАНИЕ СИТУАЦИИ / ИСХОДНОЕ ЗАЯВЛЕНИЕ" if scenario == "from_scratch" else "ИСХОДНОЕ ЗАЯВЛЕНИЕ")
+    app_block = application.strip() or "(заявление не предоставлено)"
+    resp_block = response.strip() if len(response.strip()) >= 30 else "(ответа госоргана нет)"
+    return (f"{head}\n\n=== 1. {app_title} (обезличено) ===\n{app_block}\n\n"
+            f"=== 2. ОТВЕТ ГОСОРГАНА (обезличен) ===\n{resp_block}\n")
+
+
+def sources(text: str, lang: str) -> str:
+    """The canonical source line (APPC No. 350-VI on adilet.zan.kz) — added by the server, not the model."""
+    return f"{text.rstrip()}\n\n{SOURCES.get(lang, SOURCES['ru'])}"
+
+
+def mark_draft(text: str, lang: str) -> str:
+    """The draft as the user gets it: empty «Дата / Подпись» fields and any service line the
+    model wrote are removed; the canonical AI marking (Art. 21 of Law No. 230-VIII) is GUARANTEED first."""
+    line = SERVICE_LINE.get(lang, SERVICE_LINE["ru"])
+    body = "\n".join(ln for ln in strip_service(rename(text, lang)).splitlines()
+                     if not _SERVICE_RX.match(ln) and line not in ln)
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    return f"{line}\n\n{body}" if body else line
+
+
+def mark(text: str, lang: str) -> str:
+    """Plain AI text -> marked draft + the adilet.zan.kz source line."""
+    return sources(mark_draft(text, lang), lang)
+
+
+# ---------------------------------------------------------------- parsing + finalisation of the JSON answer
+def _parse_json(text: str) -> dict | None:
+    t = (text or "").strip()
+    if t.startswith("```"):                          # a model that wraps JSON into a code fence anyway
+        t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
+    try:
+        obj = json.loads(t)
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _s(v, limit: int = 20000) -> str:
+    return v.strip()[:limit] if isinstance(v, str) else ""
+
+
+def _area(obj: dict) -> str | None:
+    a = _s(obj.get("area")).lower()
+    return a if a in AREAS else None
+
+
+def _valid_result(obj: dict) -> bool:
+    """An in_scope answer is usable only with an analysis, a draft, at least one article and the model's checks."""
+    if obj.get("status") == "out_of_scope":
+        return True
+    if obj.get("status") != "in_scope":
+        return False
+    arts = [a for a in (obj.get("articles") or []) if isinstance(a, dict) and _s(a.get("article")) and _s(a.get("violation_reason"))]
+    checks = [x for x in (obj.get("checks") or []) if isinstance(x, dict) and x.get("check") in CHECKS]
+    return bool(_s(obj.get("analysis")) and _s(obj.get("draft_document")) and arts and checks
+                and isinstance(obj.get("classification"), dict))
+
+
+# an administrative APPC dispute is never a criminal case: articles of the Criminal Code are not shown, and a
+# draft that still cites it gets the «wording_risk» check raised (the model's own check stays the source)
+_CRIMINAL_RX = re.compile(r"Уголовн\w*\s+кодекс|\bУК\s*(?:РК|Республики)|\bУПК\b|Қылмыстық\s+кодекс|\bҚК\b|Criminal\s+Code",
+                          re.IGNORECASE)
+WORDING_NOTE = {
+    "ru": "Сервер: в проекте есть ссылка на уголовный закон — в административном споре по АППК РК такие обвинения "
+          "недопустимы без приговора суда; уберите или переформулируйте.",
+    "kk": "Сервер: жобада қылмыстық заңға сілтеме бар — ӘРПК бойынша әкімшілік дауда сот үкімінсіз мұндай айыптауларға "
+          "жол берілмейді; алып тастаңыз немесе қайта тұжырымдаңыз.",
+    "en": "Server: the draft cites the criminal law — in an administrative APPC dispute such accusations are not "
+          "admissible without a court verdict; remove or rephrase them.",
+}
+
+
+def _criminal(text: str) -> bool:
+    return bool(_CRIMINAL_RX.search(text or ""))
+
+
+def finalize(obj: dict, lang: str, clean=lambda s: s) -> dict:
+    """The model's JSON -> what the client sees and the archive keeps. EVERY string passes the server's
+    Zero-PII shredder (`clean`) first; then links are validated, foreign / criminal-code articles dropped, the
+    model's checks put in the canonical order (a skipped one is «not_checked», never «ok»), old names replaced,
+    the draft marked."""
+    def c(v, limit=20000):
+        return rename(clean(_s(v, limit)), lang)
+    cls = obj.get("classification") if isinstance(obj.get("classification"), dict) else {}
+    articles = []
+    for a in obj.get("articles") or []:
+        if not isinstance(a, dict):
+            continue
+        act, art, why = c(a.get("act_name"), 300), c(a.get("article"), 300), strip_service(c(a.get("violation_reason"), 3000))
+        if not (art and why) or _foreign(act) or _criminal(act):
+            continue
+        articles.append({"act_name": act, "article": art, "violation_reason": why,
+                         "adilet_url": adilet_url(_s(a.get("adilet_url"), 500), act, lang)})
+    got = {}
+    for x in obj.get("checks") or []:
+        if isinstance(x, dict) and x.get("check") in CHECKS and x["check"] not in got:
+            st = x.get("status") if x.get("status") in CHECK_STATUSES else "insufficient_data"
+            got[x["check"]] = {"check": x["check"], "status": st, "finding": strip_service(c(x.get("finding"), 2000))}
+    checks = [got.get(k) or {"check": k, "status": "not_checked", "finding": ""} for k in CHECKS]
+    matrix = []
+    for m in obj.get("demand_matrix") or []:
+        if isinstance(m, dict) and _s(m.get("demand")):
+            matrix.append({"demand": c(m.get("demand"), 1000), "response": c(m.get("response"), 1500),
+                           "verdict": m.get("verdict") if m.get("verdict") in VERDICTS else "not_applicable"})
+    draft = mark_draft(clean(_s(obj.get("draft_document"), 30000)), lang)
+    if _criminal(draft):
+        w = checks[CHECKS.index("wording_risk")]
+        w["status"] = "risk"
+        w["finding"] = (w["finding"] + " " if w["finding"] else "") + WORDING_NOTE.get(lang, WORDING_NOTE["ru"])
+    return {
+        "subject": c(obj.get("subject"), 2000),
+        "demand_matrix": matrix[:30],
+        "checks": checks,
+        "classification": {k: c(cls.get(k), 500) for k in ("category", "branch", "adilet_section")},
+        "analysis": strip_service(c(obj.get("analysis"))),
+        "articles": articles[:12],
+        "draft_document": draft,
+    }
+
+
+HEADINGS = {
+    "ru": {"subject": "ПРЕДМЕТ СПОРА", "run": "ПРОГОН И ПРОВЕРКИ ИИ", "matrix": "ТРЕБОВАНИЯ И ОТВЕТ",
+           "cls": "КЛАССИФИКАЦИЯ (АППК РК / ИПС «Әділет»)", "category": "Категория", "branch": "Отрасль права",
+           "section": "Раздел", "analysis": "ПРАВОВОЙ РАЗБОР", "articles": "НАРУШЕННЫЕ НОРМЫ",
+           "complaint": "ПРОЕКТ ЖАЛОБЫ (eOtinish)", "smas": "ПРОЕКТ АДМИНИСТРАТИВНОГО ИСКА (СМАС)",
+           "application": "ПРОЕКТ ОБРАЩЕНИЯ В ГОСОРГАН (eOtinish)", "answer": "ответ"},
+    "kk": {"subject": "ДАУДЫҢ МӘНІ", "run": "ЖИ ТЕКСЕРУЛЕРІ", "matrix": "ТАЛАПТАР ЖӘНЕ ЖАУАП",
+           "cls": "ЖІКТЕУ (ӘРПК / «Әділет» НҚА АЖ)", "category": "Санат", "branch": "Құқық саласы",
+           "section": "Бөлім", "analysis": "ҚҰҚЫҚТЫҚ ТАЛДАУ", "articles": "БҰЗЫЛҒАН НОРМАЛАР",
+           "complaint": "ШАҒЫМ ЖОБАСЫ (eOtinish)", "smas": "ӘКІМШІЛІК ТАЛАП АРЫЗ ЖОБАСЫ (МАӘС)",
+           "application": "МЕМЛЕКЕТТІК ОРГАНҒА ӨТІНІШ ЖОБАСЫ (eOtinish)", "answer": "жауап"},
+    "en": {"subject": "SUBJECT OF THE DISPUTE", "run": "AI RUN AND CHECKS", "matrix": "DEMANDS AND THE RESPONSE",
+           "cls": "CLASSIFICATION (APPC RK / Adilet)", "category": "Category", "branch": "Branch of law",
+           "section": "Section", "analysis": "LEGAL ANALYSIS", "articles": "VIOLATED PROVISIONS",
+           "complaint": "DRAFT COMPLAINT (eOtinish)", "smas": "DRAFT ADMINISTRATIVE CLAIM (SIAC)",
+           "application": "DRAFT APPLICATION TO A STATE BODY (eOtinish)", "answer": "response"},
+}
+CHECK_LABELS = {
+    "ru": {"competence": "Компетенция органа и полномочия подписанта", "deadlines": "Сроки и процедура (ст. 76 АППК РК)",
+           "hearing": "Право на заслушивание (ст. 73 АППК РК)", "act_requisites": "Реквизиты и мотивировка акта (ст. 79–80 АППК РК)",
+           "jurisdiction": "Подсудность и подведомственность", "pretrial": "Досудебный порядок (ст. 91 АППК РК)",
+           "wording_risk": "Риски и корректность формулировок"},
+    "kk": {"competence": "Органның құзыреті және қол қоюшының өкілеттігі", "deadlines": "Мерзімдер мен рәсім (ӘРПК 76-бап)",
+           "hearing": "Тыңдалу құқығы (ӘРПК 73-бап)", "act_requisites": "Актінің деректемелері мен уәжі (ӘРПК 79–80-баптар)",
+           "jurisdiction": "Соттылық және ведомстволық бағыныстылық", "pretrial": "Сотқа дейінгі тәртіп (ӘРПК 91-бап)",
+           "wording_risk": "Тәуекелдер және тұжырымдардың дұрыстығы"},
+    "en": {"competence": "Competence of the body and the signer's authority", "deadlines": "Time limits and procedure (Art. 76 APPC)",
+           "hearing": "Right to be heard (Art. 73 APPC)", "act_requisites": "Requisites and reasoning of the act (Art. 79–80 APPC)",
+           "jurisdiction": "Jurisdiction and competence of the court / body", "pretrial": "Pre-trial procedure (Art. 91 APPC)",
+           "wording_risk": "Risks and correctness of the wording"},
+}
+STATUS_LABELS = {
+    "ru": {"ok": "соблюдено", "violation": "нарушение", "risk": "риск", "not_applicable": "неприменимо",
+           "insufficient_data": "недостаточно данных", "not_checked": "не проверено ИИ"},
+    "kk": {"ok": "сақталған", "violation": "бұзушылық", "risk": "тәуекел", "not_applicable": "қолданылмайды",
+           "insufficient_data": "деректер жеткіліксіз", "not_checked": "ЖИ тексермеді"},
+    "en": {"ok": "complied with", "violation": "violation", "risk": "risk", "not_applicable": "not applicable",
+           "insufficient_data": "insufficient data", "not_checked": "not checked by the AI"},
+}
+VERDICT_LABELS = {
+    "ru": {"answered": "ответил по существу", "formal": "формальная отписка", "ignored": "проигнорировано",
+           "substituted": "подмена предмета", "not_applicable": "ответа нет"},
+    "kk": {"answered": "мәні бойынша жауап берді", "formal": "формальды жауап", "ignored": "елеусіз қалды",
+           "substituted": "мәні ауыстырылды", "not_applicable": "жауап жоқ"},
+    "en": {"answered": "answered on the merits", "formal": "formal brush-off", "ignored": "ignored",
+           "substituted": "subject substituted", "not_applicable": "no response yet"},
+}
+
+
+def render_text(final: dict, lang: str, target: str) -> str:
+    """The finalised result as one plain text — copied, downloaded as .txt and kept in the archive."""
+    h = HEADINGS.get(lang, HEADINGS["ru"])
+    cl, sl, vl = (CHECK_LABELS.get(lang, CHECK_LABELS["ru"]), STATUS_LABELS.get(lang, STATUS_LABELS["ru"]),
+                  VERDICT_LABELS.get(lang, VERDICT_LABELS["ru"]))
+    c = final["classification"]
+    lines = [AI_NOTICE.get(lang, AI_NOTICE["ru"]), "", h["subject"], final["subject"] or "—", "", h["run"]]
+    for x in final["checks"]:
+        lines.append(f"• {cl[x['check']]}: {sl[x['status']]}" + (f" — {x['finding']}" if x["finding"] else ""))
+    if final["demand_matrix"]:
+        lines += ["", h["matrix"]]
+        for i, m in enumerate(final["demand_matrix"], 1):
+            lines.append(f"{i}. {m['demand']} — {vl[m['verdict']]}" + (f" ({h['answer']}: {m['response']})" if m["response"] else ""))
+    lines += ["", h["cls"], f"{h['category']}: {c['category'] or '—'}", f"{h['branch']}: {c['branch'] or '—'}",
+              f"{h['section']}: {c['adilet_section'] or '—'}", "", h["analysis"], final["analysis"], "", h["articles"]]
+    for i, a in enumerate(final["articles"], 1):
+        lines += [f"{i}. {a['article']} — {a['act_name']}", f"   {a['violation_reason']}", f"   {a['adilet_url']}"]
+    lines += ["", h.get(target, h["complaint"]), final["draft_document"]]
+    return sources("\n".join(lines), lang)
+
+
+# ---------------------------------------------------------------- the API call (single pass)
+def _payload(system: str, user_text: str, model: str) -> dict:
+    return {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user_text}]}],
+        "generationConfig": generation_config(RESULT_SCHEMA),
+    }
+
+
+def _error_status(r: httpx.Response) -> str:
+    """Google's error code name only (UNAVAILABLE, RESOURCE_EXHAUSTED, FAILED_PRECONDITION …) — never the text."""
+    try:
+        s = (r.json().get("error") or {}).get("status")
+    except (ValueError, AttributeError):
+        return ""
+    return s if isinstance(s, str) and re.fullmatch(r"[A-Z_]{1,40}", s) else ""
+
+
+async def _attempt(model: str, route: str | None, system: str, user_text: str, timeout: float) -> dict | None:
+    """ONE request. Returns the model's JSON or None (connection / proxy failure, timeout, 429 / 503, any other
+    status, an unusable answer) -> the next model. Zero-Log: model, route, HTTP status and Google's code name only."""
+    via = "warp" if route else DIRECT
+    try:
+        async with _client(timeout, route) as client:
+            r = await client.post(API.format(model=model), json=_payload(system, user_text, model),
+                                  headers={"x-goog-api-key": API_KEY, "Content-Type": "application/json"})
+    except httpx.HTTPError as e:                   # timeout / connect / proxy (WARP) / protocol failure
+        print("gemini:", model, via, "error", type(e).__name__, flush=True)
+        return None
+    if r.status_code != 200:
+        print("gemini:", model, via, r.status_code, _error_status(r), flush=True)
+        return None
+    print("gemini:", model, via, r.status_code, flush=True)
+    if r.status_code == 200:
+        try:
+            cand = (r.json().get("candidates") or [{}])[0]
+        except ValueError:
+            cand = {}
+        text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []) if isinstance(p, dict))
+        obj = _parse_json(text)
+        if obj is not None and _valid_result(obj):
+            return obj
+        print("gemini:", model, via, "invalid JSON answer", flush=True)
+    return None
+
+
+async def _generate(system: str, user_text: str, deadline: float) -> tuple[str, dict] | None:
+    """The model chain through the single route, ONE attempt per model, no pauses.
+    Returns (model, json) or None (every model failed or the time budget is used up)."""
+    for model in MODELS:
+        for route in routes():
+            left = deadline - time.monotonic()
+            if left < 3:                                   # the whole run must fit nginx's proxy_read_timeout
+                print("gemini: time budget used up", flush=True)
+                return None
+            res = await _attempt(model, route, system, user_text, min(TIMEOUT, left))
+            if res is not None:
+                return model, res
+    return None
+
+
+async def _no_step(_step: str, _status: str) -> None:
+    pass
+
+
+async def analyze(application: str, response: str, meta: dict, lang: str = "ru", on_step=_no_step) -> dict | None:
+    """Single pass: the context is prepared locally, then ONE Gemini call (model chain × routes).
+    Returns {"status": "in_scope" | "out_of_scope", "area": <AREAS or None>, "model": <model that answered>,
+    "models": [that model], "result": <raw JSON, NOT finalised> | None}
+    or None (no key / every model and route failed / time budget) -> the caller answers HTTP 503 «ai_unavailable».
+    on_step(step, status) is awaited at the REAL moments of the run (the SSE progress of /api/lawyer/analyze-stream):
+    ("extract", "running" / "done") around the local preparation of the context and the scenario,
+    ("qualify", "running") right before the Gemini call, ("qualify", "done") once a valid answer arrived.
+    Only step names and statuses — never a text."""
+    if not enabled():
+        return None
+    deadline = time.monotonic() + BUDGET
+    await on_step("extract", "running")
+    lang_name = LANG_NAMES.get(lang, LANG_NAMES["ru"])
+    user_text = _user_prompt(application, response, meta)
+    system = system_prompt(meta.get("target_type"), meta.get("scenario"), lang_name,
+                           SERVICE_LINE.get(lang, SERVICE_LINE["ru"]))
+    await on_step("extract", "done")
+    await on_step("qualify", "running")
+    res = await _generate(system, user_text, deadline)
+    if not res:
+        return None
+    model, obj = res
+    await on_step("qualify", "done")
+    if obj["status"] == "out_of_scope":
+        return {"status": "out_of_scope", "area": _area(obj), "model": model, "models": [model], "result": None}
+    return {"status": "in_scope", "area": None, "model": model, "models": [model], "result": obj}

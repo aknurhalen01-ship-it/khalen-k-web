@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0d12">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="K-Chat — утилита для срочной связи и передачи GPS-координат в горах, на трассе и при слабом сигнале: сжатые SMS, Bluetooth рядом и сеть.">
+  <title>K-Chat v6.0.1 (Outdoor &amp; Family Edition) — Khalen K</title>
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css?v=55">
+  <link rel="stylesheet" href="/kchat/kchat.css?v=601">
+  <script src="/kchat/kchat.js?v=601" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="https://khalen-k.com/"><span class="brand-name">Khalen K</span></a>
+  <nav class="tabs"><a href="https://khalen-k.com/">← На главную khalen-k.com</a></nav>
+</header>
+
+<main>
+  <section class="hero">
+    <a class="kc-back" href="https://khalen-k.com/">← Вернуться на khalen-k.com</a>
+    <h1>K-Chat v6.0.1 <span class="muted">(Outdoor &amp; Family Edition)</span></h1>
+    <p class="kc-sub">Утилита для срочной связи и передачи GPS-координат в горах, на трассе и при слабом сигнале (сжатые SMS, Bluetooth рядом и сеть). Не является заменой повседневным мессенджерам.</p>
+  </section>
+
+  <section class="card kc-dl">
+    <h2>Скачать для Android — скоро</h2>
+    <!-- K-Chat на финальном тестировании (с 08.12.2026): скачивание APK временно закрыто, /kchat/version.json работает -->
+    <div class="note warn kc-soon" role="status">
+      <p><span class="pill">🧪 Финальное тестирование</span></p>
+      <p><strong>K-Chat проходит финальное тестирование перед релизом.</strong> Скачивание APK временно закрыто: публичная версия появится на этой странице сразу после завершения проверки. Уже установленные тестовые копии продолжают работать как прежде.</p>
+    </div>
+    <dl class="kc-meta">
+      <dt>Версия</dt><dd id="kc-version">6.0.1 (versionCode 14)</dd>
+      <dt>Статус</dt><dd id="kc-status"><span class="pill">Тестирование перед релизом</span></dd>
+      <dt>SHA-256 файла APK</dt><dd class="kc-hash" id="kc-sha">1db0961ef7071ea9ce488f1c17ede775218220b83343df914f5c222af4de9b55</dd>
+      <dt>SHA-256 сертификата подписи</dt><dd class="kc-hash">8D:EE:DE:AC:87:C4:CE:C3:9A:B7:1D:32:34:98:21:E9:92:6D:84:1E:60:00:DE:D3:3B:36:2C:DB:73:A6:2B:F0</dd>
+      <dt>Пакет</dt><dd class="kc-hash">com.khalenk.app</dd>
+    </dl>
+    <p class="muted small">Android 8.0 и новее. При установке не из Google Play Android попросит разрешить установку из браузера. Обновления приложение предлагает само и перед установкой сверяет SHA-256 и подпись.</p>
+  </section>
+
+  <h2>Три способа доставки</h2>
+  <div class="kc-modes">
+    <section class="card">
+      <div class="kc-icon" aria-hidden="true">📶</div>
+      <h3>Рядом</h3>
+      <p>Напрямую между телефонами по Bluetooth LE и Wi-Fi Direct — без сети и без оператора. Бесплатно, в радиусе десятков метров: в походе, в машине, в палаточном лагере.</p>
+    </section>
+    <section class="card">
+      <div class="kc-icon" aria-hidden="true">🌐</div>
+      <h3>Онлайн</h3>
+      <p>Если есть хоть какой-то интернет — бесплатно через публичные MQTT-серверы. Две галочки — собеседник получил сообщение.</p>
+    </section>
+    <section class="card">
+      <div class="kc-icon" aria-hidden="true">🗼</div>
+      <h3>По вышке</h3>
+      <p>Нет интернета — сообщение уходит сжатой SMS (GSM-7, латиница). У приложения нет разрешения SEND_SMS: оно открывает обычное окно SMS, отправляете вы сами. Координаты GPS и заряд батареи помещаются в 1 SMS.</p>
+    </section>
+  </div>
+
+  <section class="card note warn">
+    <h2>Честно о данных</h2>
+    <ul class="kc-list">
+      <li><strong>Сообщения НЕ шифруются</strong> — только сжимаются (Deflate + CRC32 + Base64URL). Их может прочитать любой, кто увидит SMS или подключится к тем же публичным серверам. Не отправляйте пароли, коды из SMS и банковские данные.</li>
+      <li>В каждом сообщении виден заголовок «от кого → кому»: ваш ник или позывной, ваш номер и номер получателя. Фамилию в ник лучше не писать.</li>
+      <li><strong>Zero-Database:</strong> ваш номер, ник, контакты и переписка хранятся только на телефоне. На серверах khalen-k.com нет аккаунтов и базы пользователей K-Chat; сайт отдаёт только файл версии и APK.</li>
+      <li><strong>В экстренной ситуации звоните 112.</strong> K-Chat — вспомогательное средство и не заменяет экстренные службы.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">
+  <nav class="legal-links"><a href="https://khalen-k.com/">khalen-k.com</a></nav>
+  <p class="foot-legal muted small">
+    Гражданская инициатива / группа волонтёров «Khalen K» (Республика Казахстан) — безвозмездно, без образования юридического лица и без извлечения прибыли, в соответствии с Законом РК от 30.12.2016 № 42-VI «О волонтёрской деятельности»
+    (<a href="https://adilet.zan.kz/rus/docs/Z1600000042" target="_blank" rel="noopener noreferrer">adilet.zan.kz</a>) ·
+    <a href="mailto:halen06@mail.ru">halen06@mail.ru</a>
+  </p>
+</footer>
+</body>
+</html>

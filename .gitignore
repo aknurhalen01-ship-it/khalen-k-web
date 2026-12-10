@@ -1,0 +1,89 @@
+# secrets and local data — never commit
+_secrets/
+.env
+*.env
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+
+# python
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# binaries
+*.apk
+*.exe
+
+# FamilySOS Desktop build output and local token
+desktop-sos/.venv/
+desktop-sos/build/
+desktop-sos/dist/
+desktop-sos/*.spec
+desktop-sos/*.exe
+desktop-sos/icon.ico
+desktop-sos/config.json
+
+# encrypted / packed copies of _secrets (never commit, even encrypted)
+_secrets.*
+_secrets*.rar
+_secrets*.7z
+_secrets*.zip
+
+# SSH keys: backup for manual encrypted archiving / staging for a USB flash drive
+_ssh_backup/
+_ssh_for_usb/
+_ssh_backup.*
+*.rar
+
+# server backups, data copies and service state (never commit)
+*_backup*
+*.backup_seo
+*.sqlite
+*.sqlite3
+*.db-journal
+*.tar.gz
+sitemap.sha256
+khalen-indexnow/
+# user uploads (SOS photos live in /opt/khalen-k/data only)
+sos_photos/
+uploads/
+# keys and certificates
+id_ed25519*
+id_rsa*
+*.pem
+*.key
+*.jks
+*.p12
+*.keystore
+# local tooling
+.claude/
+# proprietary AI prompts (server only: /opt/khalen-k/prompts/), old copies and private admin notes
+prompts/
+appk_prompts*.json
+!backend/prompts.example.json
+*.orig
+*.bak
+*.bak_*
+deploy/backups-root/
+deploy/docs/BEFORE-WINDOWS-REINSTALL.txt
+tech_*.pdf
+
+# written by the deploy on the server (attestation)
+backend/BUILD_COMMIT
+
+# Android (android-app/): build output, local SDK path, signing keys
+android-app/**/build/
+android-app/.gradle/
+android-app/.kotlin/
+android-app/.idea/
+android-app/**/.cxx/
+local.properties
+keystore.properties
+*.apk
+*.aab
+
+# served from the server only: carries the shared Gemini key of the Android app (format: version.example.json)
+web/kai/appk/version.json

@@ -1,0 +1,21 @@
+/* K-Chat page: additions on top of /app.css (same tokens, same cards). */
+.kc-sub { color: var(--muted); max-width: 720px; line-height: 1.55; }
+.kc-back { display: inline-block; margin-bottom: 8px; color: var(--link); text-decoration: none; font-size: 14px; }
+.kc-back:hover { text-decoration: underline; }
+.kc-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+.kc-modes .card { margin-top: 0; }
+.kc-modes h3 { margin: 6px 0 8px; }
+.kc-modes p { margin: 0; color: var(--muted); line-height: 1.5; font-size: 14px; }
+.kc-icon { font-size: 26px; line-height: 1; }
+.kc-meta { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 14px 0 0; font-size: 14px; }
+.kc-meta dt { color: var(--muted); }
+.kc-meta dd { margin: 0; }
+.kc-hash { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+.kc-list { margin: 8px 0 0; padding-left: 20px; line-height: 1.6; }
+.kc-list li + li { margin-top: 4px; }
+.kc-dl { text-align: center; }
+@media (max-width: 760px) {
+  .kc-modes { grid-template-columns: 1fr; }
+  .kc-meta { grid-template-columns: 1fr; }
+  .kc-meta dd { margin-bottom: 6px; }
+}

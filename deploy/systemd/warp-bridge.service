@@ -1,0 +1,18 @@
+# /etc/systemd/system/warp-bridge.service
+# Re-creates the host NAT bridge amnezia-xray (172.29.172.0/24) -> WARP proxy (127.0.0.1:40000) at boot,
+# after ufw has built its chains and Docker has created amn0. PartOf=docker.service: when Docker is
+# restarted (it rebuilds its own iptables chains and networks) this unit is restarted with it and re-checks
+# the rules. The script is idempotent. Re-run by hand:  systemctl restart warp-bridge
+[Unit]
+Description=NAT bridge from the amnezia-xray container to the Cloudflare WARP proxy (127.0.0.1:40000)
+After=network-online.target ufw.service docker.service warp-svc.service
+Wants=network-online.target
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/amnezia/amnezia-xray/warp-bridge.sh
+
+[Install]
+WantedBy=multi-user.target docker.service

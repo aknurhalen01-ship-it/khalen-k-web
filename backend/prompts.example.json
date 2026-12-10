@@ -1,0 +1,14 @@
+{
+ "_comment": "Format of APPK_PROMPT_FILE (default /opt/khalen-k/prompts/appk_prompts.json, root:khalen 640). The real prompt texts are proprietary and are never committed. Placeholders the server fills in: {target}, {scenario}, {lang}, {service}.",
+ "system": "<SYSTEM_PROMPT: role, scope rules, law rules, PII rules and the task. Target document: {target}. Scenario: {scenario}. Answer language: {lang}. Service line: {service}>",
+ "targets": {
+  "complaint": "<description of a complaint to a higher authority (eOtinish)>",
+  "smas": "<description of an administrative claim to the specialised administrative court (SMAS)>",
+  "application": "<description of a first application to a state body (eOtinish)>"
+ },
+ "scenarios": {
+  "both": "<both documents were given: cross-check>",
+  "response_only": "<only the authority's answer was given>",
+  "from_scratch": "<no answer: a draft from the applicant's description>"
+ }
+}

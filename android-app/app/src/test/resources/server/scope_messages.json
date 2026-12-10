@@ -1,0 +1,43 @@
+{
+    "_source":  "backend/messages.py khalen-k.com, sha256 5992e4316987ff31…, read-only",
+    "law_out_of_scope":  {
+                             "ru":  "«ИИ-анализатор отписок Khalen K» помогает исключительно обжаловать бюрократические отписки госорганов и акиматов по АППК РК, поэтому рекомендуем обратиться к профильному адвокату или юридическому консультанту.",
+                             "kk":  "«Khalen K Жауаптарды ЖИ-талдағышы» тек мемлекеттік органдар мен әкімдіктердің бюрократиялық жауаптарына ҚР ӘРПК бойынша шағым жасауға көмектеседі, сондықтан бейінді адвокатқа немесе заң кеңесшісіне жүгінуді ұсынамыз.",
+                             "en":  "The Khalen K AI Response Analyzer only helps to appeal bureaucratic brush-off replies of state bodies and akimats under the APPC of the RK, so we recommend contacting a specialised advocate or legal consultant."
+                         },
+    "scope_area_criminal":  {
+                                "ru":  "Ваш вопрос относится к уголовному праву (преступления, мошенничество, кражи — УК и УПК РК).",
+                                "kk":  "Сіздің сұрағыңыз қылмыстық құқыққа жатады (қылмыстар, алаяқтық, ұрлық — ҚР ҚК мен ҚПК).",
+                                "en":  "Your question concerns criminal law (crimes, fraud, theft — the Criminal Code and the CPC of the RK)."
+                            },
+    "scope_area_labour":  {
+                              "ru":  "Ваш вопрос относится к трудовым спорам (увольнение, зарплата, отношения с работодателем — ТК РК).",
+                              "kk":  "Сіздің сұрағыңыз еңбек дауларына жатады (жұмыстан шығару, жалақы, жұмыс берушімен қатынас — ҚР ЕК).",
+                              "en":  "Your question concerns a labour dispute (dismissal, wages, relations with an employer — the Labour Code of the RK)."
+                          },
+    "scope_area_offences":  {
+                                "ru":  "Ваш вопрос относится к административным правонарушениям (штрафы, протоколы, лишение прав — КоАП РК).",
+                                "kk":  "Сіздің сұрағыңыз әкімшілік құқық бұзушылықтарға жатады (айыппұлдар, хаттамалар, құқықтан айыру — ҚР ӘҚБтК).",
+                                "en":  "Your question concerns administrative offences (fines, police reports, licence suspension — the Code of Administrative Offences)."
+                            },
+    "scope_area_land":  {
+                            "ru":  "Ваш вопрос относится к земельным спорам (границы участка, заборы, самострой, документы на землю — Земельный кодекс РК).",
+                            "kk":  "Сіздің сұрағыңыз жер дауларына жатады (учаске шекаралары, қоршаулар, өз бетінше құрылыс, жерге құжаттар — ҚР Жер кодексі).",
+                            "en":  "Your question concerns a land dispute (plot boundaries, fences, unauthorised construction, land documents — the Land Code of the RK)."
+                        },
+    "scope_area_tax":  {
+                           "ru":  "Ваш вопрос относится к налоговым спорам (налоги, блокировка счетов, споры ИП и ТОО — Налоговый кодекс РК).",
+                           "kk":  "Сіздің сұрағыңыз салық дауларына жатады (салықтар, шоттарды бұғаттау, ЖК мен ЖШС даулары — ҚР Салық кодексі).",
+                           "en":  "Your question concerns a tax dispute (taxes, blocked accounts, disputes of sole traders and companies — the Tax Code of the RK)."
+                       },
+    "scope_area_civil":  {
+                             "ru":  "Ваш вопрос относится к гражданским и семейным спорам (долги, возврат товара, кредиты, развод, алименты, наследство, расчёты — ГК и КоБС РК).",
+                             "kk":  "Сіздің сұрағыңыз азаматтық және отбасылық дауларға жатады (қарыздар, тауарды қайтару, несиелер, ажырасу, алимент, мұра, есептеулер — ҚР АК және НОК).",
+                             "en":  "Your question concerns a civil or family dispute (debts, returning goods, loans, divorce, alimony, inheritance, calculations — the Civil Code and the Marriage and Family Code of the RK)."
+                         },
+    "scope_area_other":  {
+                             "ru":  "Ваш вопрос не относится к обжалованию ответа госоргана.",
+                             "kk":  "Сіздің сұрағыңыз мемлекеттік органның жауабына шағым жасауға жатпайды.",
+                             "en":  "Your question is not about appealing a reply from a state body."
+                         }
+}

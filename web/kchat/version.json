@@ -1,0 +1,9 @@
+{
+  "serviceStatus": "active",
+  "versionCode": 14,
+  "versionName": "6.0.1",
+  "minSupportedVersionCode": 14,
+  "apkUrl": "https://khalen-k.com/kchat/K-Chat-v6.0.1.apk",
+  "sha256": "1db0961ef7071ea9ce488f1c17ede775218220b83343df914f5c222af4de9b55",
+  "changelog": "6.0.1: поле «Ник или позывной» вместо имени; в каждом сообщении заголовок FROM (ник и номер) → TO (номер получателя). 6.0.0: сообщения не шифруются, только сжимаются (Deflate+CRC32); собеседник — по номеру телефона; кнопка «Координаты + батарея» в 1 SMS; быстрые статусы."
+}

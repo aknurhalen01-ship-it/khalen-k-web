@@ -1,0 +1,7 @@
+{
+  "_source": "i18n.js khalen-k.com v56 (2026-12-08), ключи nav.lawyer, nav.lawyerShort, law.title, law.titleCode",
+  "nav.lawyer": { "kk": "K-Ai APPK (Жауаптарды ЖИ-талдағыш)", "ru": "K-Ai APPK (ИИ-анализатор отписок)", "en": "K-Ai APPK (AI Response Analyzer)" },
+  "nav.lawyerShort": { "kk": "K-Ai APPK", "ru": "K-Ai APPK", "en": "K-Ai APPK" },
+  "law.title": { "kk": "K-Ai APPK — Жауаптарды ЖИ-талдағыш", "ru": "K-Ai APPK — ИИ-анализатор отписок", "en": "K-Ai APPK — AI Response Analyzer" },
+  "law.titleCode": { "kk": "(ӘРПК)", "ru": "(АППК РК)", "en": "(APPC RK)" }
+}

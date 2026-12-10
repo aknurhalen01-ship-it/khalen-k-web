@@ -1,0 +1,110 @@
+/* Local AI page: additions on top of /app.css (same tokens, cards, .seg and .btn as the rest of Khalen K). */
+main.la { max-width: 1180px; }
+.la-hero h1 { margin-bottom: 8px; }
+.la-sub { color: var(--muted); max-width: 780px; line-height: 1.55; }
+
+/* status bar */
+.la-status { display: flex; align-items: center; gap: 14px; }
+.la-status-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.la-status-text strong { font-size: 16px; }
+.la-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); flex: none; opacity: .6; }
+.la-status.online .la-dot { background: var(--ok); opacity: 1; box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent);
+  animation: la-pulse 2s ease-out infinite; }
+.la-status.online strong { color: var(--ok); }
+.la-status.offline strong { color: var(--muted); }
+.la-status.checking .la-dot { animation: la-blink 1s ease-in-out infinite; }
+@keyframes la-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); }
+                      70% { box-shadow: 0 0 0 10px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@keyframes la-blink { 50% { opacity: .2; } }
+
+/* form */
+.la-controls { display: flex; flex-wrap: wrap; gap: 14px 22px; }
+.la-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.la-legend { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.la-group .seg button { white-space: nowrap; padding: 8px 14px; }
+.la-group .seg button:disabled { opacity: .4; cursor: not-allowed; }
+.la-form textarea { min-height: 120px; }
+.la-counter { text-align: right; margin-top: 4px; }
+.la-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
+.la-actions .btn.primary { min-width: 190px; }
+.la-hint { margin-left: auto; }
+.la-busy { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); font-size: 14px; font-weight: 500; }
+.la-spinner { width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: la-spin .8s linear infinite; }
+@keyframes la-spin { to { transform: rotate(360deg); } }
+.la-form.locked textarea, .la-form.locked .seg { opacity: .55; }
+.la-offline b { display: block; margin-bottom: 2px; }
+
+/* results */
+.la-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+.la-grid .card { margin-top: 0; min-width: 0; }
+.la-card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.la-card-head h2 { margin: 0; }
+.la-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.la-check { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; cursor: pointer; }
+.la-check input { width: auto; }
+.la-answer { white-space: pre-wrap; line-height: 1.6; overflow-wrap: anywhere; }
+.la-answer.doc { font-family: "Times New Roman", Georgia, serif; font-size: 16px; background: var(--field);
+  border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+.la-warnings { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.la-warnings li { background: var(--warn-bg); color: var(--warn-fg); border: 1px solid var(--warn-line); border-radius: 10px;
+  padding: 8px 12px; font-size: 13.5px; }
+.la-meta { margin-top: 12px; }
+.la-kz h2 { color: var(--fg); }
+.la-cite { border-left: 3px solid var(--ok); padding: 2px 0 2px 14px; margin: 0 0 16px; }
+.la-cite h4 { font-size: 14px; margin: 0 0 6px; }
+.la-cite p { margin: 0; white-space: pre-wrap; line-height: 1.55; font-size: 14.5px; overflow-wrap: anywhere; }
+.la-cite .la-cite-link { margin-top: 6px; font-size: 13px; }
+.la-cite a, .la-sources a { color: var(--link); }
+.la-sources .la-adilet { display: block; width: fit-content; margin-top: 4px; font-size: 13px; }
+.la-empty { color: var(--muted); font-style: italic; }
+.la-src-title { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); }
+.la-sources { margin: 0; padding-left: 20px; font-size: 14px; display: flex; flex-direction: column; gap: 8px; }
+.la-sources details summary { cursor: pointer; }
+.la-sources pre { white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 6px 0; }
+/* amendment badge from adilet footnotes + base/special part pairs */
+.la-amend { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 10px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 500; background: var(--after-bg); border: 1px solid var(--after-line); color: var(--fg); }
+.la-amend::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+.la-amend.repealed { background: var(--before-bg); border-color: var(--before-line); }
+.la-amend.repealed::before { background: var(--err); }
+.la-amend-hist { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+.la-amend-hist summary { cursor: pointer; }
+.la-amend .la-law, .la-amend-hist .la-law { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.la-amend-hist .la-law { color: var(--link); }
+
+/* Временная оранжевая подсветка после клика — одинаково для сносок («Все изменения статьи»), номеров законов
+   и ссылок «Открыть на adilet.zan.kz». Класс .la-flash ставит и через 2.5 с снимает JS (flashOnClick);
+   подчёркивание плавно возвращается к обычному цвету. Фокус после клика мышью/пальцем не сохраняется. */
+.la-law, .la-adilet, .la-amend-hist > summary {
+  text-decoration-line: underline; text-decoration-thickness: 1px; text-underline-offset: 2px;
+  transition: text-decoration-color .6s ease, text-decoration-thickness .6s ease;
+}
+.la-law, .la-adilet { text-decoration-color: currentColor; }
+.la-amend-hist > summary { text-decoration-color: transparent; }   /* у сноски подчёркивание видно только в подсветке */
+.la-law.la-flash, .la-adilet.la-flash, .la-amend-hist > summary.la-flash {
+  text-decoration-color: var(--warn-line); text-decoration-thickness: 2px; transition: none;
+}
+/* фокус не «залипает» после клика: рамка только при навигации с клавиатуры */
+.la-law:focus:not(:focus-visible), .la-adilet:focus:not(:focus-visible),
+.la-amend-hist > summary:focus:not(:focus-visible) { outline: none; }
+.la-law:focus-visible, .la-adilet:focus-visible, .la-amend-hist > summary:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px;
+}
+.la-cite .la-amend { font-size: 12px; }
+.la-amend-hist p { margin: 6px 0 0; white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
+.la-pair { margin-left: 8px; font-size: 12px; color: var(--muted); font-weight: 400; }
+.la-foot { margin-top: 22px; max-width: 820px; }
+.la-offscreen { position: fixed; left: -9999px; top: 0; opacity: 0; }
+
+@media (max-width: 900px) {
+  .la-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .la-group { width: 100%; }
+  .la-group .seg button { white-space: normal; }
+  .la-status { flex-wrap: wrap; }
+  .la-hint { display: none; }
+  .la-actions .btn.primary { width: 100%; }
+}

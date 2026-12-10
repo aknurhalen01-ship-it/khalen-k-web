@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- единая тёмная палитра khalen-k.com (совпадает с ui/theme/Theme.kt) -->
+    <color name="kai_bg">#FF0B0F17</color>
+    <color name="kai_card">#FF161F30</color>
+    <color name="kai_accent">#FF6366F1</color>
+    <color name="kai_fg">#FFF1F5F9</color>
+</resources>

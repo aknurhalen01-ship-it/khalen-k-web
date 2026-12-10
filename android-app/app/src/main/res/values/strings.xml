@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">K-Ai APPK</string>
+    <!-- v1.0.8: единый бренд с khalen-k.com — «K-Ai APPK (ИИ-анализатор отписок)» -->
+    <string name="brand_tagline">(ИИ-анализатор отписок)</string>
+    <string name="app_subtitle">Инструмент исключительно для обжалования формальных отписок чиновников и нарушений процедур АППК РК, а также для первичных обращений в госорган или акимат через eOtinish. Споры по УК, ТК, налогам, частные земельные и иные частные споры не рассматриваются.</string>
+
+    <!-- вкладки -->
+    <string name="tab_analyze">Анализ</string>
+    <string name="tab_archive">Мои разборы</string>
+    <string name="tab_profile">Профиль</string>
+
+    <!-- вход -->
+
+    <!-- анализ -->
+    <string name="analyzer_title">K-Ai APPK — ИИ-анализатор отписок (АППК РК)</string>
+    <string name="zero_server_note">Zero-Server: PDF читается и очищается на телефоне, в Gemini уходит только обезличенный текст, который вы проверили. Сервер khalen-k.com в анализе не участвует.</string>
+    <string name="manual_input">Или введите / вставьте текст вручную</string>
+    <string name="pdf_progress">Извлечение текста: страница %1$d из %2$d</string>
+    <plurals name="pdf_loaded">
+        <item quantity="one">Текст извлечён: %d страница.</item>
+        <item quantity="few">Текст извлечён: %d страницы.</item>
+        <item quantity="many">Текст извлечён: %d страниц.</item>
+        <item quantity="other">Текст извлечён: %d страницы.</item>
+    </plurals>
+    <string name="pdf_partly_scan">Часть страниц похожа на скан без текстового слоя — проверьте, весь ли текст попал в поле, и при необходимости допишите вручную.</string>
+    <string name="pdf_scan">В этом PDF нет текстового слоя (это скан или фото). Текст из него извлечь нельзя без распознавания. Введите текст вручную или загрузите PDF, сохранённый из eOtinish / ЭЦП с текстом.</string>
+    <string name="pdf_encrypted">PDF защищён паролем — снимите защиту или введите текст вручную.</string>
+    <string name="pdf_failed">Не удалось прочитать PDF: %1$s</string>
+
+
+    <string name="preview_title">Предпросмотр текста после очистки</string>
+    <string name="mode_edit">Обычное редактирование</string>
+    <string name="mode_tap">👆 Скрывать касанием</string>
+    <string name="tap_hint">Коснитесь слова, чтобы заменить его на [СКРЫТО]; повторное касание возвращает слово.</string>
+    <string name="preview_app">1. Заявление (обращение)</string>
+    <string name="preview_app_empty">Заявление не загружено.</string>
+    <string name="preview_resp">2. Ответ госоргана</string>
+    <string name="preview_resp_empty">Ответ госоргана не загружен.</string>
+    <string name="btn_hide_selection">✂️ Скрыть выделенное</string>
+    <string name="btn_hide_everywhere">Скрыть фразу везде</string>
+    <string name="btn_reset_edits">↺ Сбросить правки</string>
+    <string name="btn_hide">Скрыть</string>
+    <string name="hide_everywhere_hint">Все вхождения фразы (без учёта регистра) будут заменены на [СКРЫТО] сразу в обоих документах.</string>
+    <string name="pii_replaced">Заменено: %1$s. Исходный текст остаётся только на вашем устройстве.</string>
+    <string name="pii_fio">ФИО</string>
+    <string name="pii_iin">ИИН/БИН</string>
+    <string name="pii_phone">телефоны</string>
+    <string name="pii_email">e-mail</string>
+    <string name="pii_case">номера обращений и писем</string>
+    <string name="pii_addr">адреса</string>
+    <string name="pii_dob">даты рождения</string>
+    <string name="pii_doc">коды документов</string>
+    <string name="pii_cadastre">кадастровые номера</string>
+    <string name="mask_done">Скрыто фрагментов: %1$d</string>
+    <string name="mask_no_selection">Сначала выделите текст в поле предпросмотра.</string>
+    <string name="mask_everywhere_done">Фраза скрыта везде: %1$d замен</string>
+    <string name="mask_nothing_found">Фраза не найдена ни в одном документе.</string>
+    <string name="mask_reset">Правки сброшены: тексты возвращены к состоянию после автоочистки.</string>
+    <string name="mask_raw_changed">Исходный текст изменился — ручные правки предпросмотра пересозданы, проверьте их снова.</string>
+
+
+    <string name="field_authority">Госорган</string>
+    <string name="field_appeal_date">Дата обращения</string>
+    <string name="field_response_date">Дата ответа</string>
+    <string name="field_target">Тип документа</string>
+    <string name="target_complaint">Жалоба в вышестоящий орган (eOtinish)</string>
+    <string name="target_smas">Административный иск в СМАС</string>
+    <string name="target_application">Первичное обращение в eOtinish</string>
+
+    <string name="received_chars">Получено от Gemini: %1$d символов</string>
+    <string name="btn_cancel">Отменить</string>
+    <string name="model_label">Модель</string>
+
+    <string name="err_all_models">Gemini не дал пригодного ответа ни одной моделью. Что ответил Google:</string>
+    <string name="err_network">Ошибка сети при обращении к Gemini:</string>
+
+    <string name="out_of_scope_title">Это не административный спор по АППК РК</string>
+    <!-- тексты областей — дословно с сервера khalen-k.com (backend/messages.py, scope_area_*) -->
+    <string name="oos_criminal">Ваш вопрос относится к уголовному праву (преступления, мошенничество, кражи — УК и УПК РК).</string>
+    <string name="oos_labour">Ваш вопрос относится к трудовым спорам (увольнение, зарплата, отношения с работодателем — ТК РК).</string>
+    <string name="oos_offences">Ваш вопрос относится к административным правонарушениям (штрафы, протоколы, лишение прав — КоАП РК).</string>
+    <string name="oos_land">Ваш вопрос относится к земельным спорам (границы участка, заборы, самострой, документы на землю — Земельный кодекс РК).</string>
+    <string name="oos_tax">Ваш вопрос относится к налоговым спорам (налоги, блокировка счетов, споры ИП и ТОО — Налоговый кодекс РК).</string>
+    <string name="oos_civil">Ваш вопрос относится к гражданским и семейным спорам (долги, возврат товара, кредиты, развод, алименты, наследство, расчёты — ГК и КоБС РК).</string>
+    <string name="oos_other">Ваш вопрос не относится к обжалованию ответа госоргана.</string>
+    <string name="scope_refusal">K-Ai APPK предназначен исключительно для выявления формальных отписок чиновников и нарушений процедур рассмотрения обращений по АППК РК (сроки, отсутствие ответа по существу, отказ в заслушивании, неразъяснение порядка обжалования). Материальные споры (уголовные, трудовые, налоговые, частные земельные, гражданские) здесь не разбираются.</string>
+    <string name="scope_local_note">Проверено на телефоне, запрос в Google Gemini не отправлялся. Найденные признаки: %1$s.</string>
+    <string name="scope_frame">Инструмент исключительно для обжалования формальных отписок чиновников и нарушений процедур АППК РК, а также для первичных обращений в госорган или акимат через eOtinish. Споры по УК, ТК, налогам, частные земельные и иные частные споры не рассматриваются.</string>
+
+    <!-- результат -->
+    <string name="result_title">Готовый разбор и проект документа</string>
+    <string name="open_adilet">Открыть в ИПС «Әділет»</string>
+    <string name="btn_copy_all">Скопировать весь разбор</string>
+    <string name="btn_share">Поделиться</string>
+    <string name="btn_export_txt">Экспорт в .txt</string>
+    <string name="btn_export_md">Экспорт в .md</string>
+    <string name="btn_new_analysis">Новый разбор</string>
+    <string name="copied">Скопировано</string>
+    <string name="saved">Сохранено</string>
+    <string name="exported">Файл сохранён</string>
+    <string name="export_failed">Не удалось сохранить файл</string>
+    <string name="no_browser">На устройстве нет браузера, чтобы открыть ссылку.</string>
+
+    <!-- поддержка проекта -->
+    <string name="donate_chip">Поддержать проект</string>
+    <string name="thanks_card">Разбор помог сэкономить время? Вы можете добровольно поддержать развитие бесплатных утилит Khalen K</string>
+    <string name="donate_title">Добровольная поддержка инициативы Khalen K</string>
+    <string name="donate_text">Все функции приложения K-Ai APPK полностью бесплатны и доступны без каких-либо ограничений. Перевод является исключительно добровольным безвозмездным пожертвованием (дарением) на поддержку разработки открытых утилит и не является оплатой товаров, работ или услуг.</string>
+    <string name="donate_open">Перейти на страницу поддержки</string>
+    <string name="donate_copy">Скопировать ссылку</string>
+    <string name="link_copied">Ссылка скопирована</string>
+
+    <!-- архив -->
+    <string name="archive_title">Мои разборы</string>
+    <string name="archive_hint">Хранятся только на этом устройстве: очищенные тексты и итоговый разбор, не более %1$d последних записей (старые удаляются автоматически).</string>
+    <string name="archive_empty">Пока нет сохранённых разборов.</string>
+    <string name="archive_no_authority">Госорган не указан</string>
+    <string name="btn_delete_record">Удалить запись</string>
+    <string name="delete_record_confirm">Удалить эту запись? Восстановить её будет нельзя.</string>
+    <string name="btn_clear_archive">Очистить весь архив безвозвратно</string>
+    <string name="clear_archive_confirm">Все сохранённые разборы будут удалены с устройства без возможности восстановления.</string>
+    <string name="btn_delete">Удалить</string>
+    <string name="btn_back">Назад</string>
+    <string name="btn_close">Закрыть</string>
+    <string name="btn_save">Сохранить</string>
+
+    <!-- ключ AI Studio -->
+    <string name="btn_connect_key">Подключить бесплатный ключ Google AI Studio за 30 секунд</string>
+    <string name="key_manual">Или вставьте ключ вручную</string>
+    <string name="key_storage_note">Ключ хранится только в EncryptedSharedPreferences на этом телефоне и отправляется лишь в generativelanguage.googleapis.com.</string>
+    <string name="key_saved">Ключ Google AI Studio подключён</string>
+
+    <!-- профиль -->
+    <string name="profile_title">Профиль / О приложении</string>
+    <string name="btn_remove_key">Удалить ключ AI Studio</string>
+    <string name="lang_title">Язык интерфейса и разбора</string>
+    <string name="lang_hint">На этом языке будут интерфейс, разбор и проект документа.</string>
+    <string name="updates_title">Обновления</string>
+    <string name="version_line">Версия %1$s · %2$s</string>
+    <string name="update_available">Доступна версия %1$s</string>
+    <string name="btn_update_now">Обновить до %1$s</string>
+    <string name="btn_install">Установить обновление</string>
+    <string name="btn_check_updates">Проверить обновления</string>
+    <string name="up_to_date">У вас последняя версия.</string>
+    <string name="update_check_failed">khalen-k.com сейчас недоступен — это не мешает работе: анализ идёт напрямую в Gemini.</string>
+    <string name="upd_fail_network">Не удалось скачать обновление (сеть).</string>
+    <string name="upd_fail_link">Ссылка на обновление не с khalen-k.com/kai/appk/ — загрузка отменена.</string>
+    <string name="upd_fail_size">Файл обновления слишком большой — загрузка отменена.</string>
+    <string name="upd_fail_sha">SHA-256 файла не совпал с version.json — файл удалён.</string>
+    <string name="upd_fail_package">Это не обновление K-Ai APPK — файл удалён.</string>
+    <string name="upd_fail_cert">APK подписан не сертификатом CN=Khalen K — файл удалён.</string>
+    <string name="upd_fail_storage">Недостаточно места для обновления.</string>
+    <string name="about_title">О приложении</string>
+    <string name="about_text">K-Ai APPK — бесплатная автономная утилита волонтёрской инициативы Khalen K. Разбор носит справочный характер и не является юридической консультацией.</string>
+
+    <!-- остановка -->
+    <string name="locked_title">Работа этой версии K-Ai APPK остановлена разработчиком</string>
+    <string name="locked_text">khalen-k.com сообщил «serviceStatus: stopped». Установите новую версию со страницы загрузки или проверьте статус позже.</string>
+    <string name="locked_short">Работа этой версии остановлена разработчиком.</string>
+    <string name="btn_check_again">Проверить снова</string>
+    <string name="btn_download_page">Страница загрузки khalen-k.com/kai/appk</string>
+
+    <!-- условия -->
+    <string name="terms_title">Условия использования и конфиденциальность</string>
+    <string name="btn_accept_terms">Принимаю условия</string>
+    <string name="terms_body">1. K-Ai APPK — бесплатное приложение волонтёрской инициативы Khalen K для подготовки справочных проектов жалоб, административных исков и обращений по Административному процедурно-процессуальному кодексу РК.\n\n2. Разбор и проект документа формирует искусственный интеллект Google Gemini (маркировка по Закону РК № 230-VIII «Об искусственном интеллекте»). Результат носит справочный характер, не является юридической консультацией и не гарантирует исход дела. Перед подачей проверьте каждую норму в ИПС «Әділет» (adilet.zan.kz) и удалите служебную строку маркировки.\n\n3. Вы отвечаете за то, чтобы в отправляемом тексте не было персональных данных — ваших и третьих лиц (Закон РК «О персональных данных и их защите» № 94-V). Приложение помогает их скрыть, но окончательную проверку выполняете вы.\n\n4. Использование Gemini API регулируется условиями Google (Gemini API Additional Terms of Service) и вашим аккаунтом Google.\n\n5. Приложение не принимает оплату; добровольная поддержка проекта — безвозмездное дарение и не является оплатой услуг.</string>
+    <string name="privacy_title">Политика конфиденциальности (автономная работа)</string>
+    <!-- v1.0.3: простой экран в 3 шага и мгновенный старт без входа -->
+    <string name="scope_short">Только для обжалования формальных отписок и нарушений порядка рассмотрения обращений (АППК РК), а также первичных обращений в госорган или акимат. Уголовные, трудовые, налоговые и частные споры не рассматриваются.</string>
+    <string name="step1_title">Загрузите ответ госоргана</string>
+    <string name="btn_pick_pdf_response">📄 Выбрать PDF с ответом чиновника</string>
+    <string name="btn_pick_pdf_application">📄 Выбрать PDF с моим заявлением</string>
+    <string name="btn_paste_clipboard">Вставить текст из буфера</string>
+    <string name="expand_application">Добавить моё первое заявление</string>
+    <string name="expand_details">Уточнить госорган и тип жалобы</string>
+    <string name="doc_app_hint">Необязательно. Если ответа госоргана ещё нет — опишите здесь ситуацию, и ИИ подготовит первичное обращение.</string>
+    <string name="own_name_label">Ваше ФИО (для надёжного скрытия)</string>
+    <string name="own_name_hint">Необязательно, но поможет точно вырезать вашу фамилию во всех падежах. Не сохраняется и никуда не отправляется.</string>
+    <string name="text_loaded">Текст загружен: %1$d символов</string>
+    <string name="btn_manual_type">✏ Ввести текст вручную</string>
+    <string name="btn_manual_edit">✏ Изменить исходный текст</string>
+    <string name="btn_manual_hide">Свернуть поле ввода</string>
+    <string name="clipboard_empty">Буфер обмена пуст — сначала скопируйте текст ответа.</string>
+    <string name="paste_truncated">Текст очень длинный — вставлены первые %1$d символов.</string>
+    <string name="step2_title">Проверка личных данных</string>
+    <string name="pii_auto_hidden">Персональные данные очищены локально на вашем устройстве.</string>
+    <string name="btn_check_text">Проверить и поправить текст</string>
+    <string name="btn_hide_preview">Свернуть проверку текста</string>
+    <string name="consent_94v">Я лично проверил(а) оба текста в предпросмотре, скрыл(а) все оставшиеся ФИО, ИИН, адреса и чужие персональные данные с помощью редактора или касания слов и принимаю на себя ответственность за отсутствие персональных данных в отправляемом тексте в соответствии с Законом РК № 94-V.</string>
+    <string name="btn_analyze">Проанализировать отписку</string>
+    <string name="analyze_needs_text">Сначала загрузите PDF или вставьте текст ответа (шаг 1).</string>
+    <string name="analyze_needs_consent">Отметьте галочку в шаге 2 — после этого кнопка станет доступна.</string>
+    <string name="analyze_ready">Всё готово: разбор займёт около минуты.</string>
+    <string name="btn_copy_text">📋 Скопировать текст</string>
+    <string name="btn_share_send">📤 Поделиться / Отправить</string>
+
+    <!-- ключ доступа к ИИ -->
+    <string name="key_section_title">Доступ к ИИ (Google Gemini)</string>
+    <string name="key_status_personal">Подключён ваш личный ключ Google AI Studio.</string>
+    <string name="key_status_shared">Работает общий бесплатный доступ — ничего настраивать не нужно.</string>
+    <string name="key_status_none">Общий бесплатный доступ сейчас отключён. Подключите свой бесплатный ключ Google AI Studio.</string>
+    <string name="key_section_hint">Свой ключ нужен, только если общий дневной лимит разборов исчерпан. Ключ бесплатный, без привязки карты.</string>
+    <string name="limit_title">Бесплатный лимит на сегодня исчерпан</string>
+    <string name="limit_text">Бесплатный общий лимит разборов на сегодня исчерпан. Попробуйте завтра или вставьте свой бесплатный ключ Google AI Studio за 30 секунд.</string>
+    <string name="key_rejected_title">Google не принял ваш ключ</string>
+    <string name="key_rejected_text">Ключ Google AI Studio отклонён (ошибка 401/403). Проверьте, что он скопирован полностью, или создайте новый бесплатный ключ.</string>
+    <string name="key_none_title">Нужен ключ Google AI Studio</string>
+    <string name="key_none_text">Общий бесплатный доступ сейчас недоступен. Подключите свой бесплатный ключ Google AI Studio — это займёт 30 секунд.</string>
+    <string name="key_dialog_title">Свой ключ Google AI Studio</string>
+    <string name="key_dialog_text">Личный бесплатный ключ Google AI Studio даёт собственный дневной лимит разборов. Запросы по-прежнему идут напрямую в Google.</string>
+    <string name="key_dialog_steps">1) Откроется aistudio.google.com/apikey. 2) Нажмите «Create API key» и скопируйте ключ. 3) Вернитесь в K-Ai APPK — ключ подхватится из буфера обмена, сохранится в зашифрованном хранилище, а буфер будет очищен.</string>
+    <string name="key_not_found">В буфере обмена нет ключа Google (AIza… или AQ.…). Скопируйте ключ ещё раз или вставьте его в поле ниже.</string>
+    <string name="key_invalid">Это не похоже на ключ Google AI Studio: ключ начинается с «AIza» или «AQ.» и содержит от 30 до 80 символов. Лишние пробелы убираются автоматически.</string>
+    <string name="err_no_credential">Нет доступа к Gemini: общий бесплатный доступ отключён — подключите свой ключ Google AI Studio.</string>
+    <string name="err_auth">Google отклонил ваш ключ (401/403). Ответ Google:</string>
+    <string name="privacy_body">• Zero-Server / Zero-Proxy: документы и запросы к ИИ не проходят через khalen-k.com и любые другие серверы Khalen K. Обезличенный текст отправляется только в официальный Google Gemini API (generativelanguage.googleapis.com) — с общим бесплатным ключом проекта или с вашим личным ключом AI Studio.\n\n• Вход в аккаунт не нужен. PDF читается локально; исходные файлы и сырой текст никуда не сохраняются. Поле «Ваше ФИО» существует только в памяти.\n\n• Личный ключ AI Studio (если вы его подключили) хранится только в EncryptedSharedPreferences (AES-256, ключ в Android Keystore).\n\n• Архив «Мои разборы» — локальная база в закрытом каталоге приложения (без резервного копирования, с безопасным удалением), только очищенные тексты и итоговый разбор, не более 50 записей.\n\n• Единственное обращение к khalen-k.com — чтение файла khalen-k.com/kai/appk/version.json (номер версии, статус сервиса, ссылка поддержки, общий бесплатный ключ). В запросе нет ваших данных и идентификаторов. Если сайт недоступен, приложение продолжает работать.\n\n• Нет аналитики, рекламы и трекеров.</string>
+    <!-- v1.0.4 -->
+    <string name="pdf_reading">Читаю PDF…</string>
+    <string name="clean_failed">Не удалось автоматически очистить этот текст. Попробуйте вставить его частями или загрузить PDF.</string>
+    <string name="crash_title">Произошёл технический сбой</string>
+    <string name="crash_text">В прошлый раз приложение неожиданно закрылось. Если хотите помочь исправить ошибку, скопируйте её текст и отправьте разработчику. В отчёте нет ваших документов — только техническая информация.</string>
+    <string name="crash_copy">Скопировать текст ошибки</string>
+    <string name="preview_note">(именно это увидит ИИ)</string>
+    <string name="mask_hint">Оба текста можно править вручную. Отправлено будет именно то, что вы видите здесь.</string>
+    <string name="mask_bar">Инструменты ручной дочистки</string>
+    <string name="mask_phrase_ph">Скрыть фразу везде: ТОО, кадастровый номер, улица…</string>
+    <string name="mask_phrase_btn">Скрыть везде</string>
+    <string name="law_title">K-Ai APPK — ИИ-анализатор отписок</string>
+    <string name="law_title_code">(АППК РК)</string>
+    <string name="law_subtitle">Разберём ответ госоргана и подготовим проект жалобы для eOtinish или иска в СМАС.</string>
+    <string name="law_ai_title">Режим ИИ (Google Gemini) · Zero-PII.</string>
+    <string name="law_ai_text">PDF читаются только на вашем телефоне; в ИИ уходит лишь дважды обезличенный текст (два прохода очистки на устройстве). Сгенерированный текст маркируется по Закону РК «Об искусственном интеллекте» и не является юридической консультацией.</string>
+    <string name="app_title">Ваше исходное заявление (обращение)</string>
+    <string name="app_note">— необязательно, но рекомендуется</string>
+    <string name="app_hint">ИИ сопоставит ваши требования с ответом госоргана и найдёт доводы, оставленные без ответа или с формальной отпиской (ст. 73, 79, 80 АППК РК).</string>
+    <string name="app_scratch_hint">Ответа ещё нет? Опишите ситуацию здесь и выберите «Первичное обращение в госорган» — ИИ составит мотивированный проект со ссылками на нормы РК.</string>
+    <string name="app_text_label">или вставьте текст заявления</string>
+    <string name="app_ph">Текст заявления, с которым вы обращались в госорган…</string>
+    <string name="resp_title">Ответ госоргана</string>
+    <string name="resp_note">— если есть (без него ИИ подготовит документ по описанию ситуации)</string>
+    <string name="drop_title">Загрузите PDF</string>
+    <string name="drop_note">Текст извлекается на телефоне. Файл не загружается никуда ни при каких условиях.</string>
+    <string name="resp_text_label">или вставьте текст ответа</string>
+    <string name="resp_ph">Например: «Ваше обращение рассмотрено. Разъясняем, что вопрос будет рассмотрен при наличии финансирования…»</string>
+    <string name="own_label">Ваше ФИО — чтобы вырезать его во всех падежах и с инициалами</string>
+    <string name="own_note">(остаётся только на этом устройстве)</string>
+    <string name="own_ph">Фамилия Имя Отчество</string>
+    <string name="details_title">Детали</string>
+    <string name="details_note">— необязательно, но точнее</string>
+    <string name="f_organ">Госорган</string>
+    <string name="f_organ_ph">Акимат района…</string>
+    <string name="f_appeal">Дата вашего обращения</string>
+    <string name="f_response">Дата ответа</string>
+    <string name="f_target">Что готовим</string>
+    <string name="opt_complaint">Жалоба в вышестоящий орган (eOtinish)</string>
+    <string name="opt_claim">Административный иск в СМАС</string>
+    <string name="opt_application">Первичное обращение в госорган (eOtinish)</string>
+    <string name="number_note">Номер ответа не нужен — номера обращений вырезаются как идентификаторы. Впишите его в готовый проект уже после копирования.</string>
+    <string name="preview_app_clean">1. Заявление после очистки</string>
+    <string name="preview_resp_clean">2. Ответ госоргана после очистки</string>
+    <string name="preview_app_none">Заявление не добавлено — будет разобран только ответ.</string>
+    <string name="preview_empty">Загрузите PDF или вставьте текст — здесь появится обезличенная версия.</string>
+    <string name="law_need_consent">Подтвердите согласие на обработку обезличенного текста.</string>
+    <string name="law_need_either">Добавьте текст ответа госоргана или опишите ситуацию в п. 1 (минимум пару предложений).</string>
+    <string name="law_recheck">Перед отправкой фильтр нашёл и скрыл в предпросмотре ещё что-то. Проверьте текст и поставьте отметку снова.</string>
+    <string name="progress_title">Анализ…</string>
+    <string name="prog_sanitize">Двухэтапная очистка ПДн на устройстве (Zero-PII)</string>
+    <string name="prog_extract">Подготовка контекста и сценария спора</string>
+    <string name="prog_qualify">Детерминированный прогон ИИ по АППК РК: сверка требований, 7 проверок и проект документа</string>
+    <string name="prog_verify">Валидация ссылок ИПС «Әділет», фильтр УК/УПК, Zero-PII и маркировка по ст. 21 Закона № 230-VIII</string>
+    <string name="prog_wait">идёт %1$d с…</string>
+    <string name="prog_took">%1$d с</string>
+    <string name="scope_title">Запрос вне специализации</string>
+    <string name="scope_text">«ИИ-анализатор отписок Khalen K» помогает исключительно обжаловать бюрократические отписки госорганов и акиматов по АППК РК, поэтому рекомендуем обратиться к профильному адвокату или юридическому консультанту.</string>
+    <string name="scope_in_scope">Мы разбираем: неполный ответ по существу, отсутствие мотивировки, решение без заслушивания, нарушение сроков, формализм (АППК РК, № 350-VI).</string>
+    <string name="ai_title">Разбор ИИ: сопоставление заявления и ответа</string>
+    <string name="ai_mark">🤖 Текст сгенерирован искусственным интеллектом (ст. 21 Закона РК от 17.11.2025 № 230-VIII «Об искусственном интеллекте»). Носит справочный характер и не является юридической консультацией.</string>
+    <string name="ai_scenario_both">Перекрёстный прогон: каждое требование заявления сверено с ответом госоргана.</string>
+    <string name="ai_scenario_response_only">Передан только ответ: предмет спора ИИ восстановил по контексту ответа.</string>
+    <string name="ai_scenario_from_scratch">Ответа нет: документ составлен с нуля по описанию ситуации.</string>
+    <string name="r_run_title">Прогон и проверки ИИ</string>
+    <string name="r_subject">Предмет спора</string>
+    <string name="r_matrix">Требования и ответ госоргана</string>
+    <string name="r_answer">Ответ</string>
+    <string name="r_class">Классификация по АППК РК / ИПС «Әділет»</string>
+    <string name="r_category">Категория нарушения</string>
+    <string name="r_branch">Отрасль права</string>
+    <string name="r_section">Раздел по ИПС «Әділет»</string>
+    <string name="r_analysis">Правовой разбор</string>
+    <string name="r_articles">Нарушенные нормы</string>
+    <string name="r_open_adilet">Открыть в ИПС «Әділет» (adilet.zan.kz) ↗</string>
+    <string name="r_copy_all">Скопировать весь разбор</string>
+    <string name="r_download_all">Скачать разбор (.txt)</string>
+    <string name="r_model">Модель: %1$s</string>
+    <string name="r_draft_complaint">Проект жалобы для eOtinish</string>
+    <string name="r_draft_claim">Проект административного иска в СМАС</string>
+    <string name="r_draft_application">Проект обращения в госорган (eOtinish)</string>
+    <string name="r_fill_note">Замените поля в [квадратных скобках] своими данными уже после копирования — в Khalen K их вводить не нужно.</string>
+    <string name="r_disclaimer">Важно: сервис «Khalen K» не отправляет обращения и иски за вас. Вы самостоятельно проверяете факты и нормы права (adilet.zan.kz), подписываете документ своей ЭЦП и направляете его через eOtinish или Судебный кабинет от своего имени. Материал носит справочный характер; гражданская инициатива «Khalen K» не является юридической консультацией и не несёт ответственности за содержание документа и результат его рассмотрения.</string>
+    <string name="r_download">Скачать .txt</string>
+    <string name="r_saved">💾 Разбор сохранён в «Мои разборы» на этом устройстве (только обезличенные тексты).</string>
+</resources>

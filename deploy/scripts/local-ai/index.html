@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0d12">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Local AI — домашний GPU-узел — Khalen K</title>
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css?v=57">
+  <link rel="stylesheet" href="/local-ai/local-ai.css?v=5">
+  <script src="/local-ai/local-ai.js?v=5" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="https://khalen-k.com/"><span class="brand-name">Khalen K</span></a>
+  <nav class="tabs"><a href="https://khalen-k.com/">← На главную khalen-k.com</a></nav>
+</header>
+
+<main class="la">
+  <section class="hero la-hero">
+    <div>
+      <h1>Local AI <span class="muted">· домашний GPU-узел</span></h1>
+      <p class="la-sub">Ассистент по законодательству РК, который работает не в облаке, а на домашнем компьютере с GTX 1060:
+        локальная модель qwen2.5 3B, база из 6 кодексов и законов с официальными текстами Әділет на русском и казахском.</p>
+    </div>
+  </section>
+
+  <section class="card la-status" aria-live="polite">
+    <span class="la-dot" id="laDot" aria-hidden="true"></span>
+    <div class="la-status-text">
+      <strong id="laStatusTitle">Проверяем узел…</strong>
+      <span class="muted small" id="laStatusSub">Соединение с домашним ПК</span>
+    </div>
+    <button type="button" class="btn small" id="laRefresh">Обновить статус</button>
+  </section>
+
+  <form class="card la-form" id="laForm" autocomplete="off">
+    <div class="la-controls">
+      <div class="la-group">
+        <span class="la-legend" id="lgMode">Режим</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lgMode" data-name="mode">
+          <button type="button" role="radio" data-value="qa" class="active" aria-checked="true">Консультация</button>
+          <button type="button" role="radio" data-value="draft" aria-checked="false">Черновик документа</button>
+        </div>
+      </div>
+      <div class="la-group">
+        <span class="la-legend" id="lgProfile">Сфера</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lgProfile" data-name="profile">
+          <button type="button" role="radio" data-value="legal" class="active" aria-checked="true">Право РК · 6 кодексов</button>
+          <button type="button" role="radio" data-value="edu" aria-checked="false">Образование</button>
+          <button type="button" role="radio" data-value="media" aria-checked="false">Медиа</button>
+        </div>
+      </div>
+      <div class="la-group">
+        <span class="la-legend" id="lgLang">Язык</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lgLang" data-name="lang">
+          <button type="button" role="radio" data-value="ru" aria-checked="false">Только RU</button>
+          <button type="button" role="radio" data-value="both" class="active" aria-checked="true">RU + Эталонный KZ из Әділет</button>
+        </div>
+      </div>
+    </div>
+
+    <label for="laQ" id="laQLabel">Ваш вопрос</label>
+    <textarea id="laQ" maxlength="2000" required placeholder="Например: в какой срок продавец обязан вернуть деньги за некачественный товар?"></textarea>
+    <div class="la-counter muted small"><span id="laCount">0</span> / 2000</div>
+
+    <div class="note warn la-offline" id="laOffline" hidden>
+      <b>Локальный вычислительный узел сейчас выключен.</b>
+      Домашний компьютер с GTX 1060 спит, поэтому отправить запрос нельзя. Нажмите «Обновить статус», когда узел снова будет online.
+    </div>
+
+    <div class="la-actions">
+      <button type="submit" class="btn primary" id="laGo">Спросить</button>
+      <span class="la-busy" id="laBusy" hidden><span class="la-spinner" aria-hidden="true"></span>
+        <span id="laBusyText">Анализирую на домашней GTX 1060…</span> <span class="muted" id="laTimer"></span></span>
+      <span class="muted small la-hint">Ctrl+Enter — отправить</span>
+    </div>
+  </form>
+
+  <div class="note warn" id="laError" role="alert" hidden></div>
+
+  <div class="la-grid" id="laOut" hidden>
+    <section class="card la-card">
+      <div class="la-card-head">
+        <h2 id="laAnswerTitle">Ответ (RU)</h2>
+        <div class="la-tools" id="laTools" hidden>
+          <label class="la-check"><input type="checkbox" id="laCopyKz"> + KZ-текст</label>
+          <button type="button" class="btn small" id="laCopy">Скопировать документ</button>
+        </div>
+      </div>
+      <div class="la-answer" id="laAnswer"></div>
+      <ul class="la-warnings" id="laWarnings"></ul>
+      <p class="muted small la-meta" id="laMeta"></p>
+    </section>
+    <section class="card la-card la-kz">
+      <h2>Ресми мәтін <span class="muted">· официальный текст на казахском</span></h2>
+      <div id="laCites"></div>
+      <h3 class="la-src-title">Использованные статьи</h3>
+      <ol class="la-sources" id="laSources"></ol>
+    </section>
+  </div>
+
+  <p class="muted small la-foot">Ответ формирует небольшая локальная модель строго по найденным статьям базы — это не юридическая
+    консультация. Сверяйте нормы с официальным текстом на adilet.zan.kz. Запросы не сохраняются на сервере khalen-k.com.</p>
+</main>
+</body>
+</html>
