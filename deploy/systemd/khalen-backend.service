@@ -9,7 +9,7 @@ WorkingDirectory=/opt/khalen-k/backend
 EnvironmentFile=/opt/khalen-k/.env
 Environment=KHALEN_DB=/opt/khalen-k/data/khalen.db
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/opt/khalen-k/backend/venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000 --workers 2 --no-access-log --no-server-header --timeout-graceful-shutdown 5
+ExecStart=/opt/khalen-k/backend/venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log --no-server-header --timeout-graceful-shutdown 5
 # open SSE streams (Family SOS, admin) are closed after 5 s on stop instead of holding the restart for 90 s
 TimeoutStopSec=15
 Restart=always
