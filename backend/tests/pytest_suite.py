@@ -285,3 +285,31 @@ def test_gemini_key_pool_rotation_and_cooldown():
         (gemini.KEYS, gemini.MODELS, gemini._transport, gemini.asyncio.sleep, gemini._clock, cd, gemini._rr_idx) = saved
         gemini._cooldown_until.clear()
         gemini._cooldown_until.update(cd)
+
+
+def test_gemini_prompt_whitespace_normalization_and_cap():
+    """Token economy before the Gemini call: whitespace noise and page-break service lines are removed, never a word
+    or a digit of the document; one document is capped at MAX_DOC_CHARS (AnalyzeIn already rejects longer ones)."""
+    import re
+
+    import gemini
+
+    raw = ("Ответ №12 от 05.12.2026   \r\n\r\n\r\n\r\n--- Page 2 ---\n\fстатья 91 АППК\t \n— Страница 3 из 5 —\n"
+           "Page 4 of 9\n=== Бет 6 ===\nВ стр. 5 указано: page 7 неверно\n\n\n\nИтог 1 000 тг.   ")
+    out = gemini.normalize_ws(raw)
+    assert out == ("Ответ №12 от 05.12.2026\n\nстатья 91 АППК\n\n"
+                   "В стр. 5 указано: page 7 неверно\n\nИтог 1 000 тг."), repr(out)
+    words = lambda s: re.findall(r"\w+", s)                                     # noqa: E731
+    service = {"Page", "2", "Страница", "3", "из", "5", "4", "of", "9", "Бет", "6"}
+    assert [w for w in words(raw) if w not in words(out)] == [] or set(words(raw)) - set(words(out)) <= service
+    body = "Обычный текст обращения без служебных строк, 2026 год.\nВторая строка."
+    assert gemini.normalize_ws(body) == body                                      # clean text is not touched
+    prompt = gemini._user_prompt(raw, raw, {"scenario": "both"})
+    assert "Page 2" not in prompt and "\n\n\n" not in prompt and "статья 91 АППК" in prompt
+
+    assert gemini.MAX_DOC_CHARS == 60000
+    src = open(os.path.join(os.path.dirname(gemini.__file__), "app.py"), encoding="utf-8").read()
+    body = src[src.index("class AnalyzeIn"):src.index("def _clean")]
+    assert body.count(f"max_length={gemini.MAX_DOC_CHARS})") == 2               # application + response -> 422 above
+    big = gemini._user_prompt("а" * 70000, "б" * 70000, {"scenario": "both"})
+    assert big.count("а") <= 60000 + 5 and "текст сокращён" in big and len(big) < 2 * 60000 + 500

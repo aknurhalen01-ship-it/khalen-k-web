@@ -365,6 +365,31 @@ def enabled() -> bool:
     return bool(_keys()) and prompts() is not None
 
 
+# Token economy: one document can never exceed this (AnalyzeIn already rejects longer texts with 422 — this is the
+# second line of defence for any other caller). 60 000 characters of Cyrillic ≈ 15–20 thousand tokens, so even two
+# full documents stay far below the per-minute TPM quota of one key.
+MAX_DOC_CHARS = 60000
+TRUNCATED = "\n[… текст сокращён: превышен лимит {n} символов …]"
+# A page-break service line as PDF / Word exporters write it, alone on its line: «--- Page 3 ---», «— Страница 2 из 5 —»,
+# «=== Бет 4 ===», «Page 1 of 9». Nothing else is removed.
+_PAGE_LINE = re.compile(r"^[ \t]*(?:[-—–=_*]+[ \t]*)?(?:page|страница|стр\.|бет)[ \t]*\d{1,4}"
+                        r"(?:[ \t]*(?:of|из|/|ішінен)[ \t]*\d{1,4})?[ \t]*(?:[-—–=_*]+)?[ \t]*$", re.I | re.M)
+
+
+def normalize_ws(text: str) -> str:
+    """Whitespace noise only — never a word or a digit of the document: CR/LF and form feeds -> LF, page-break service
+    lines dropped, trailing spaces / tabs removed, 3+ line breaks collapsed to 2, outer blank space stripped."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n")
+    text = _PAGE_LINE.sub("", text)
+    text = re.sub(r"[ \t]+$", "", text, flags=re.M)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def _cap(text: str) -> str:
+    return text if len(text) <= MAX_DOC_CHARS else text[:MAX_DOC_CHARS] + TRUNCATED.format(n=MAX_DOC_CHARS)
+
+
 def _user_prompt(application: str, response: str, meta: dict) -> str:
     parts = []
     if meta.get("authority"):
@@ -376,8 +401,9 @@ def _user_prompt(application: str, response: str, meta: dict) -> str:
     head = "\n".join(parts)
     scenario = meta.get("scenario") or "both"
     app_title = ("ОПИСАНИЕ СИТУАЦИИ / ИСХОДНОЕ ЗАЯВЛЕНИЕ" if scenario == "from_scratch" else "ИСХОДНОЕ ЗАЯВЛЕНИЕ")
-    app_block = application.strip() or "(заявление не предоставлено)"
-    resp_block = response.strip() if len(response.strip()) >= 30 else "(ответа госоргана нет)"
+    application, response = _cap(normalize_ws(application)), _cap(normalize_ws(response))
+    app_block = application or "(заявление не предоставлено)"
+    resp_block = response if len(response) >= 30 else "(ответа госоргана нет)"
     return (f"{head}\n\n=== 1. {app_title} (обезличено) ===\n{app_block}\n\n"
             f"=== 2. ОТВЕТ ГОСОРГАНА (обезличен) ===\n{resp_block}\n")
 
