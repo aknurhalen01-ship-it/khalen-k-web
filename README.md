@@ -11,20 +11,46 @@
 - 📄 **[Технический паспорт](docs/TECHNICAL_PASSPORT.md)** — архитектура Zero-PII, потоки данных, криптография,
   удаление метаданных, соответствие законам РК № 94-V, № 230-VIII, № 42-VI и публичная аттестация кода
 
+## ✅ Проверьте сами: на khalen-k.com работает код из этого репозитория
+
+`GET https://khalen-k.com/api/status` в реальном времени отдаёт коммит и SHA-256 работающих на сервере `app.py`,
+`seo.py`, `app.js`, `index.html`. Команда ниже скачивает те же файлы этого коммита из GitHub и сравнивает хэши
+примерно за 10 секунд. Нужен только Windows PowerShell, без регистрации:
+
+```powershell
+$s=(Invoke-RestMethod https://khalen-k.com/api/status).attestation; $c=$s.commit -replace '-dirty$',''; $h=[Security.Cryptography.SHA256]::Create(); foreach($f in 'backend/app.py','backend/seo.py','web/app.js','web/index.html'){ $n=Split-Path $f -Leaf; $b=(New-Object Net.WebClient).DownloadData("https://raw.githubusercontent.com/aknurhalen01-ship-it/khalen-k-web/$c/$f") | Where-Object { $_ -ne 13 }; $g=-join ($h.ComputeHash([byte[]]$b) | ForEach-Object { $_.ToString('x2') }); if($g -eq $s.sha256.$n){"OK       $n"}else{"MISMATCH $n"} }
+```
+
+Четыре строки `OK` = продакшн исполняет ровно опубликованный код. Вариант для Linux / macOS и подробности —
+[паспорт, раздел 7](docs/TECHNICAL_PASSPORT.md#7-публичная-криптографическая-аттестация-verifiable-backend).
+
 ## Модули
 
-| Модуль | Что делает |
-|---|---|
-| **K-Ai APPK** — ИИ-анализатор отписок | Разбирает ответ госоргана по АППК РК: матрица требований (ответил по существу / отписка / проигнорировал), проверки сроков, компетенции, заслушивания; готовит проект жалобы в **eOtinish** или административного иска в **СМАС**. Веб-версия на сайте и автономное Android-приложение. |
-| **Лента побед** | Обезличенные истории «Было → Стало»: как граждане добились ответа по существу. |
-| **SOS: Хвостатые** | Сигналы о животных в беде по регионам и архив фото-отчётов спасения «До → После». Контакт автора сигнала виден только во время активного сигнала и безвозвратно удаляется при закрытии. |
-| **Arnur** | Манифесты, инструкции по АППК РК и монологи автора. |
+Состояние на 10.12.2026. Статусы «на доработке» задаются переключателями администратора и проверяются сервером
+(403), а не только интерфейсом. Все флаги видны публично в `GET /api/status`
+([паспорт, раздел 1.1](docs/TECHNICAL_PASSPORT.md#11-управляемые-модули-переключатели-состояния)).
+
+| Модуль | Что делает | Статус |
+|---|---|---|
+| **K-Ai APPK** — ИИ-анализатор отписок | Разбирает ответ госоргана по АППК РК: матрица требований (ответил по существу / отписка / проигнорировал), проверки сроков, компетенции, заслушивания; готовит проект жалобы в **eOtinish**, первичного обращения или административного иска в **СМАС**. | ✅ веб-версия работает; иски в СМАС на доработке (`smas_disabled`) |
+| **Лента побед** | Обезличенные истории «Было → Стало»: как граждане добились ответа по существу. | ✅ лента открыта; приём новых историй на доработке (`victories_submit_disabled`) |
+| **SOS: Хвостатые** | Сигналы о животных в беде по регионам и архив фото-отчётов спасения «До → После». Контакт автора сигнала виден только во время активного сигнала и безвозвратно удаляется при закрытии. | 🛠 на доработке (`sos_disabled`): новые сигналы и подписки не принимаются; отписка по e-mail и `/stop` в Telegram работают всегда |
+| **Arnur** | Манифесты, инструкции по АППК РК и монологи автора. | ✅ работает |
+
+Режим технического обслуживания — флаг `sleep_mode` (сейчас выключен).
 
 ## Архитектура Zero-PII
 
 - **PDF читается локально в браузере** (pdf.js, `FileReader`) — файл не загружается на сервер.
 - **Двойное обезличивание:** ИИН, ФИО, телефоны, адреса, номера обращений заменяются метками сначала
   в браузере (`web/app.js`), затем повторно на сервере (`backend/pii.py`) — до любого обращения к ИИ.
+  Серверная очистка работает на всех маршрутах ИИ: и для облачного Google Gemini API, и для гибридного
+  локального GPU-узла (`/api/local-node/ask`: вопрос, история диалога, поля `case_state`).
+- **ИИ без подмены ответов:** один проход Gemini со строгой JSON-схемой. Каскад моделей
+  `gemini-3.5-flash-lite` → `gemini-3.5-flash` → `gemini-3.6-flash`, попытка до 55 с, общий бюджет 120 с.
+  При `503` — один повтор через 1,5 с, при `429` — сразу следующая модель. Если не ответила ни одна модель,
+  пользователь получает честное «временно недоступен», а не шаблонный текст. Ссылки на нормы проверяются по
+  эталонному банку ИПС «Әділет» (`adilet.zan.kz`).
 - **Нет логов IP-адресов:** `access_log off` в nginx, uvicorn без access-лога, прокси не передаёт IP клиента.
 - **Контакты не хранятся:** контакт в SOS-сигнале удаляется при закрытии; публичные страницы и `sitemap.xml`
   отдают только закрытые отчёты, без `contact_info`.
@@ -45,7 +71,9 @@
   и на сайте они включаются одним переключателем в админ-панели ME (поле `smasDisabled` в
   `/kai/appk/version.json`), без перевыпуска APK. Жалоба в eOtinish и первичное обращение работают.
 - Исходный код: [`android-app/`](android-app/) (тексты промпта заменены заглушками — закрытая часть Open Core)
-- Скачать APK: **https://khalen-k.com/kai/appk/** · [GitHub Releases](../../releases/latest)
+- Страница приложения: **https://khalen-k.com/kai/appk/**. 🧪 Статус: финальное тестирование перед релизом,
+  скачивание APK с сайта временно закрыто («В разработке · Скоро»). Пока разбор отписок доступен в веб-версии
+  на khalen-k.com. Так же сейчас устроен K-Chat (`/kchat/`).
 
 ## Модель развития (Open Core и собственная LLM)
 
@@ -68,7 +96,7 @@
 `backend/tests/` · `web/` — SPA · `android-app/` — Android K-Ai APPK (Kotlin) · `docs/` — техпаспорт · `deploy/` — nginx, systemd, скрипты деплоя, VPN; подробности — [deploy/README.md](deploy/README.md).
 
 ```bash
-python -m pytest -q backend/tests/pytest_suite.py      # 20 наборов самопроверок
+python -m pytest -q backend/tests/pytest_suite.py      # 23 теста: 18 наборов самопроверок + 5 сквозных проверок
 ```
 
 ---
@@ -86,20 +114,44 @@ Built on **Zero-PII**: no personal data is collected or stored.
 - 📄 **[Technical Passport](docs/TECHNICAL_PASSPORT.md)** (in Russian) — Zero-PII architecture, data flows,
   cryptography, metadata removal, compliance with RK laws No. 94-V, 230-VIII, 42-VI and public code attestation
 
+## ✅ Check it yourself: khalen-k.com runs the code from this repository
+
+`GET https://khalen-k.com/api/status` returns, in real time, the commit and the SHA-256 of the live `app.py`,
+`seo.py`, `app.js` and `index.html`. The command below downloads the same files of that commit from GitHub and
+compares the hashes in about 10 seconds (Windows PowerShell, no account needed):
+
+```powershell
+$s=(Invoke-RestMethod https://khalen-k.com/api/status).attestation; $c=$s.commit -replace '-dirty$',''; $h=[Security.Cryptography.SHA256]::Create(); foreach($f in 'backend/app.py','backend/seo.py','web/app.js','web/index.html'){ $n=Split-Path $f -Leaf; $b=(New-Object Net.WebClient).DownloadData("https://raw.githubusercontent.com/aknurhalen01-ship-it/khalen-k-web/$c/$f") | Where-Object { $_ -ne 13 }; $g=-join ($h.ComputeHash([byte[]]$b) | ForEach-Object { $_.ToString('x2') }); if($g -eq $s.sha256.$n){"OK       $n"}else{"MISMATCH $n"} }
+```
+
+Four `OK` lines = production runs exactly the published code. A Linux / macOS variant is in Passport section 7.
+
 ## Modules
 
-| Module | What it does |
-|---|---|
-| **K-Ai APPK** — AI analyzer of formal replies | Checks a state body's answer against the APPK RK: requirement matrix (answered / formal reply / ignored), deadlines, competence, hearing; drafts a complaint via **eOtinish** or an administrative claim to the **SMAS** court. Web version and a standalone Android app. |
-| **Victories feed** | Anonymised «before → after» stories of citizens who got a real answer. |
-| **SOS: Tails** | Regional alerts about animals in trouble and an archive of rescue photo reports. The reporter's contact is visible only while the alert is active and is irreversibly deleted when it closes. |
-| **Arnur** | Manifestos, APPK guides and the author's monologues. |
+Status as of 10.12.2026. «Under revision» states are admin switches enforced by the server (403), not just by
+the UI; every flag is public in `GET /api/status` (Passport, section 1.1).
+
+| Module | What it does | Status |
+|---|---|---|
+| **K-Ai APPK** — AI analyzer of formal replies | Checks a state body's answer against the APPK RK: requirement matrix (answered / formal reply / ignored), deadlines, competence, hearing; drafts a complaint via **eOtinish**, a first application or an administrative claim to the **SMAS** court. | ✅ web version live; SMAS claims under revision (`smas_disabled`) |
+| **Victories feed** | Anonymised «before → after» stories of citizens who got a real answer. | ✅ feed open; new submissions under revision (`victories_submit_disabled`) |
+| **SOS: Tails** | Regional alerts about animals in trouble and an archive of rescue photo reports. The reporter's contact is visible only while the alert is active and is irreversibly deleted when it closes. | 🛠 under revision (`sos_disabled`): no new alerts or subscriptions; e-mail unsubscribe and Telegram `/stop` always work |
+| **Arnur** | Manifestos, APPK guides and the author's monologues. | ✅ live |
+
+Maintenance mode is the `sleep_mode` flag (currently off).
 
 ## Zero-PII architecture
 
 - **PDFs are read locally in the browser** (pdf.js, `FileReader`) — the file is never uploaded.
 - **Double anonymisation:** IINs, names, phones, addresses and case numbers are replaced with labels first in the
-  browser (`web/app.js`), then again on the server (`backend/pii.py`) — before any AI call.
+  browser (`web/app.js`), then again on the server (`backend/pii.py`) — before any AI call. The server scrub runs
+  on every AI route: the cloud Google Gemini API and the hybrid local GPU node (`/api/local-node/ask`: question,
+  dialogue history, `case_state` fields).
+- **No substitute answers:** one Gemini pass with a strict JSON schema. Model cascade `gemini-3.5-flash-lite` →
+  `gemini-3.5-flash` → `gemini-3.6-flash`, up to 55 s per attempt, a 120 s budget in total. On `503` one retry
+  after 1.5 s, on `429` the next model at once. If no model answers, the user gets an honest «temporarily
+  unavailable» instead of template text. Legal references are validated against the Adilet database
+  (`adilet.zan.kz`).
 - **No IP logs:** nginx `access_log off`, uvicorn without an access log, the proxy does not forward client IPs.
 - **No stored contacts:** an SOS reporter's contact is deleted on closing; public pages and `sitemap.xml` show
   closed reports only, never `contact_info`.
@@ -119,7 +171,9 @@ and update installation only — no contacts, location, camera or trackers.
   revision: on the site and in the app they are switched by one toggle in the admin panel ME (`smasDisabled` in
   `/kai/appk/version.json`), with no new APK. The eOtinish complaint and the first application keep working.
 - Source code: [`android-app/`](android-app/) (prompt texts replaced by placeholders — the closed part of Open Core)
-- Download the APK: **https://khalen-k.com/kai/appk/** · [GitHub Releases](../../releases/latest)
+- App page: **https://khalen-k.com/kai/appk/**. 🧪 Status: final testing before release, APK downloads from the
+  site are temporarily closed («In development · Coming soon»). For now, use the web version at khalen-k.com.
+  K-Chat (`/kchat/`) is in the same state.
 
 ## Development model (Open Core and our own LLM)
 
