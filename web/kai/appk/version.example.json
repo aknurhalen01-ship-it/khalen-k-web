@@ -7,7 +7,7 @@
   "certSha256": "8deedeac87c4cec39ab71d32349821e9926d841e6000ded33b362cdb73a62bf0",
   "serviceStatus": "active",
   "changelog": "K-Ai APPK v1.0.9: генерация административных исков в СМАС временно на доработке — пункт «Административный иск в СМАС» недоступен и помечен на казахском, русском и английском языках; жалоба в eOtinish и первичное обращение работают как прежде. Доступность исков в СМАС теперь включается с khalen-k.com без обновления приложения.",
-  "donateUrl": "https://www.donationalerts.com/r/khalen_k",
+  "donateUrl": "https://www.donationalerts.com/r/khalenk",
   "publicApiKey": "<PUBLIC_GEMINI_KEY: real value only on the server; empty string disables the shared key>",
   "smasDisabled": true
 }
