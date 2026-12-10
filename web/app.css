@@ -254,6 +254,13 @@ mark { background:var(--warn-bg); color:var(--warn-fg); border:1px solid var(--w
 .reg-channel .radio input { width:18px; height:18px; flex:none; margin:0; accent-color:var(--accent); }
 #reg-step .btn { margin-top:12px; }
 #reg-step .tg-btn { display:flex; }
+/* password recovery (login window) */
+#forgot-open { display:block; margin:10px auto 0; }
+#reset-box h3 { margin:0 0 6px; }
+#reset-box #reset-send, #reset-box #reset-confirm { margin-top:12px; }
+#reset-box .tg-btn { display:flex; margin-top:10px; }
+#reset-box .tg-btn[hidden] { display:none; }
+#reset-box #reset-back { margin-top:12px; }
 .foot-legal { flex:1 1 100%; margin:0; text-align:center; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 .foot-legal a { color:inherit; text-decoration:underline; }
 dialog.doc {

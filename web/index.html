@@ -23,7 +23,7 @@
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Khalen K">
-<link rel="stylesheet" href="/app.css?v=73">
+<link rel="stylesheet" href="/app.css?v=74">
 </head>
 <body class="booting">
 <header class="topbar">
@@ -660,7 +660,33 @@
         </div>
         <button class="btn primary" id="auth-submit" type="submit">Войти</button>
         <p class="msg" id="auth-msg" role="alert"></p>
+        <button class="link-btn" id="forgot-open" type="button" data-i18n="reset.open">Забыли пароль?</button>
       </form>
+      <div id="reset-box" hidden>
+        <h3 data-i18n="reset.title">Восстановление пароля</h3>
+        <p class="muted small" data-i18n="reset.lead">Восстановление работает по e-mail или Telegram, подтверждённому при регистрации. Сервер сверяет только необратимый хеш контакта (HMAC-SHA256) и не сохраняет сам адрес или номер чата.</p>
+        <fieldset class="reg-channel">
+          <legend data-i18n="reset.channel">Куда отправить код</legend>
+          <label class="radio"><input type="radio" name="reset-ch" value="email" checked> <span data-i18n="reset.chEmail">Email — код придёт в письме</span></label>
+          <label class="radio"><input type="radio" name="reset-ch" value="telegram"> <span data-i18n="reset.chTg">Telegram — код пришлёт бот</span></label>
+        </fieldset>
+        <div id="reset-email-box">
+          <label for="reset-email" data-i18n="reset.email">E-mail, подтверждённый при регистрации</label>
+          <input id="reset-email" type="email" autocomplete="email" maxlength="254" spellcheck="false">
+        </div>
+        <button class="btn primary" id="reset-send" type="button" data-i18n="reset.send">Получить код</button>
+        <a class="btn tg-btn" id="reset-tg-link" href="#" target="_blank" rel="noopener noreferrer" hidden></a>
+        <div id="reset-step2" hidden>
+          <p class="note" id="reset-step-text" role="status" aria-live="polite"></p>
+          <label for="reset-code" data-i18n="reset.code">6-значный код</label>
+          <input id="reset-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" spellcheck="false">
+          <label for="reset-pass" data-i18n="reset.newPass">Новый пароль (от 6 символов)</label>
+          <input id="reset-pass" type="password" autocomplete="new-password" maxlength="72">
+          <button class="btn primary" id="reset-confirm" type="button" data-i18n="reset.confirm">Сменить пароль и войти</button>
+        </div>
+        <p class="msg" id="reset-msg" role="alert"></p>
+        <button class="btn ghost small" id="reset-back" type="button" data-i18n="reset.back">← Назад ко входу</button>
+      </div>
       <div id="reg-step" hidden>
         <p class="note" id="reg-step-text" role="status" aria-live="polite"></p>
         <div id="reg-code-box" hidden>
@@ -815,6 +841,7 @@
       <li>при входе через Google: сервис запрашивает у Google только область «openid» и получает лишь технический идентификатор аккаунта. На сервере сохраняется только необратимый криптографический хеш этого идентификатора (HMAC-SHA256 с секретной солью) — без e-mail, имени, фамилии и фото. Логин такого аккаунта создаётся автоматически (citizen_XXXXXX), пароль не используется;</li>
       <li>опубликованные вами истории в «Ленте побед» — только после автоматического обезличивания;</li>
       <li><b>подтверждение контакта:</b> для защиты от автоматических (бот-)регистраций <b>при регистрации по логину и паролю</b> требуется однократное подтверждение e-mail или Telegram — аккаунт создаётся только после подтверждения; до этого заявка на регистрацию хранится не более 15 минут и содержит лишь логин, bcrypt-хеш пароля и HMAC-хеш контакта. Вход через Google остаётся альтернативой без пароля. Для доступа к ИИ-анализатору отписок также требуется однократное подтверждение e-mail (6-значный код через почтовый сервис Resend) или Telegram (одноразовая ссылка на бота). В профиле хранятся только отметка о подтверждении, канал (e-mail или Telegram) и необратимый криптографический хеш HMAC-SHA256 с секретной солью сервера — сам адрес e-mail и номер Telegram-чата в аккаунте не сохраняются. Одноразовые коды и ссылки хранятся только в виде хешей и удаляются через 15 минут. Действует правило <b>«один подтверждённый контакт — один аккаунт»</b>: перед вычислением хеша e-mail приводится к единому виду (без пробелов, в нижнем регистре), номер Telegram-чата — к строке, и один и тот же e-mail или Telegram нельзя привязать к двум аккаунтам; после удаления аккаунта контакт снова становится свободным;</li>
+      <li><b>восстановление пароля:</b> введённый e-mail или Telegram-чат используется только для вычисления необратимого хеша (HMAC-SHA256) и отправки разового 6-значного кода, действующего 15 минут; сам контакт в базе данных не сохраняется, хранятся лишь хеши кода и запроса — до их использования или истечения срока;</li>
       <li><b>личный кабинет:</b> результаты разборов ИИ-анализатора отписок — только обезличенные тексты заявления, ответа госоргана и подготовленного разбора/проекта документа (до 50 последних записей; перед сохранением сервер повторно вырезает ИИН, телефоны, e-mail, адреса и ФИО). Вы можете удалить любую запись в любой момент; при удалении аккаунта весь архив удаляется безвозвратно;</li>
       <li><b>чат «Обратиться к Khalen»:</b> сообщения пользователя администратору и ответы администратора — номер аккаунта, автор (пользователь / администратор), текст, отметка о прочтении и время; перед сохранением из текста автоматически вырезаются ИИН и телефоны, IP-адреса и контакты не записываются (подробнее — раздел 11);</li>
       <li>одна служебная cookie-сессия (httpOnly, Secure), необходимая для входа. Рекламных и аналитических cookie нет.</li>
@@ -878,6 +905,7 @@
       <li>Google арқылы кірген кезде: сервис Google-дан тек «openid» аясын сұратады және аккаунттың техникалық сәйкестендіргішін ғана алады. Серверде осы сәйкестендіргіштің қайтымсыз криптографиялық хеші ғана (құпия тұзы бар HMAC-SHA256) сақталады — e-mail, аты, тегі және фотосы сақталмайды. Мұндай аккаунттың логині автоматты түрде жасалады (citizen_XXXXXX), құпиясөз пайдаланылмайды;</li>
       <li>«Жеңістер таспасында» сіз жариялаған оқиғалар — тек автоматты иесіздендіруден кейін;</li>
       <li><b>байланысты растау:</b> автоматты (бот) тіркелулерден қорғау үшін <b>логин мен құпиясөз арқылы тіркелу кезінде</b> e-mail-ды немесе Telegram-ды бір рет растау қажет — аккаунт тек растаудан кейін жасалады; оған дейін тіркелу өтінімі 15 минуттан аспайтын мерзімге сақталады және тек логинді, құпиясөздің bcrypt-хешін және байланыстың HMAC-хешін қамтиды. Google арқылы кіру құпиясөзсіз балама ретінде қалады. Жауаптарды ЖИ-талдағышқа қол жеткізу үшін де e-mail-ды (Resend пошта сервисі арқылы 6 санды код) немесе Telegram-ды (ботқа бір реттік сілтеме) бір рет растау қажет. Профильде тек растау белгісі, арна (e-mail немесе Telegram) және сервердің құпия тұзы бар қайтымсыз HMAC-SHA256 криптографиялық хеші сақталады — e-mail мекенжайының өзі мен Telegram-чат нөмірі аккаунтта сақталмайды. Бір реттік кодтар мен сілтемелер тек хеш түрінде сақталады және 15 минуттан кейін жойылады. <b>«Бір расталған байланыс — бір аккаунт»</b> қағидасы қолданылады: хешті есептеу алдында e-mail бірыңғай түрге келтіріледі (бос орынсыз, кіші әріппен), Telegram-чат нөмірі — жолға, және бір e-mail немесе Telegram-ды екі аккаунтқа байланыстыруға болмайды; аккаунт жойылғаннан кейін байланыс қайтадан бос болады;</li>
+      <li><b>құпиясөзді қалпына келтіру:</b> енгізілген e-mail немесе Telegram-чат тек қайтымсыз хешті (HMAC-SHA256) есептеу және 15 минут жарамды бір реттік 6 санды кодты жіберу үшін пайдаланылады; байланыстың өзі дерекқорда сақталмайды, тек код пен сұраудың хештері — пайдаланылғанға немесе мерзімі өткенге дейін сақталады;</li>
       <li><b>жеке кабинет:</b> Жауаптарды ЖИ-талдағыш талдауларының нәтижелері — тек өтініштің, мемлекеттік орган жауабының және дайындалған талдаудың/құжат жобасының иесіздендірілген мәтіндері (соңғы 50 жазбаға дейін; сақтау алдында сервер ЖСН, телефондарды, e-mail, мекенжайлар мен Т.А.Ә. қайта алып тастайды). Кез келген жазбаны кез келген уақытта жоюға болады; аккаунт жойылғанда бүкіл мұрағат қайтымсыз жойылады;</li>
       <li><b>«Khalen-ге жазу» чаты:</b> пайдаланушының әкімшіге хабарламалары және әкімшінің жауаптары — аккаунт нөмірі, автор (пайдаланушы / әкімші), мәтін, оқылғаны туралы белгі және уақыт; сақтау алдында мәтіннен ЖСН мен телефондар автоматты түрде алынып тасталады, IP-мекенжайлар мен байланыстар жазылмайды (толығырақ — 11-бөлім);</li>
       <li>кіру үшін қажетті бір қызметтік cookie-сессия (httpOnly, Secure). Жарнамалық және талдамалық cookie-файлдар жоқ.</li>
@@ -941,6 +969,7 @@
       <li>when you sign in with Google: the service requests only the “openid” scope from Google and receives nothing but a technical account identifier. Only an irreversible cryptographic hash of that identifier (HMAC-SHA256 with a secret salt) is stored on the server — no e-mail, given name, surname or photo. The username of such an account is generated automatically (citizen_XXXXXX), and no password is used;</li>
       <li>stories you publish in the “Victory feed” — only after automatic anonymisation;</li>
       <li><b>contact confirmation:</b> to protect against automated (bot) sign-ups, <b>signing up with a username and password</b> requires a one-time confirmation of an e-mail address or Telegram — the account is created only after the confirmation; until then the sign-up request is kept for no more than 15 minutes and contains only the username, the bcrypt hash of the password and the HMAC hash of the contact. Signing in with Google remains a password-free alternative. Access to the AI Response Analyzer also requires a one-time confirmation of an e-mail address (a 6-digit code sent through the Resend e-mail service) or of Telegram (a one-time link to the bot). The profile keeps only the confirmation flag, the channel (e-mail or Telegram) and an irreversible cryptographic HMAC-SHA256 hash with the server’s secret salt — the e-mail address and the Telegram chat number themselves are not stored with the account. One-time codes and links are stored only as hashes and deleted after 15 minutes. The rule <b>“one confirmed contact — one account”</b> applies: before hashing, an e-mail address is normalised (no spaces, lower case) and a Telegram chat number is turned into a string, and the same e-mail or Telegram cannot be linked to two accounts; once an account is deleted, the contact becomes free again;</li>
+      <li><b>password recovery:</b> the e-mail or Telegram chat you enter is used only to compute an irreversible hash (HMAC-SHA256) and to send a one-time 6-digit code valid for 15 minutes; the contact itself is not stored in the database — only hashes of the code and of the request are kept, until they are used or expire;</li>
       <li><b>personal account archive:</b> the results of AI Response Analyzer analyses — only the anonymised texts of the application, the authority’s response and the prepared analysis / draft document (up to the 50 latest records; before saving, the server removes IINs, phone numbers, e-mails, addresses and names once more). You can delete any record at any time; when the account is deleted, the whole archive is deleted permanently;</li>
       <li><b>the “Contact Khalen” chat:</b> the user’s messages to the administrator and the administrator’s replies — the account number, the author (user / administrator), the text, a read flag and the time; IINs and phone numbers are removed from the text automatically before saving, and IP addresses and contacts are not recorded (see section 11);</li>
       <li>one technical session cookie (httpOnly, Secure) required for sign-in. There are no advertising or analytics cookies.</li>
@@ -999,7 +1028,7 @@
     <p><b>«Khalen K» не направляет обращения, жалобы и иски за пользователя</b> и не представляет его интересы: пользователь самостоятельно проверяет факты и указанные нормы, подписывает документ своей электронной цифровой подписью (ЭЦП) и отправляет его через eOtinish или «Судебный кабинет» от своего имени.</p>
     <p>ИИ-анализатор отписок выполняет детерминированный анализ по АППК РК в два этапа; ссылки на нормы ведут на эталонный банк ИПС «Әділет» (adilet.zan.kz). Обрабатывается только обезличенный текст, ход обработки показывается потоково — по реально завершённым этапам. При временной недоступности ИИ-модели сервис не подменяет её ответ шаблонными заготовками: запрос не выполняется и не списывается с дневного лимита, его можно повторить позже. Сгенерированный текст маркируется в соответствии с Законом РК № 230-VIII «Об искусственном интеллекте».</p>
     <h3>3. Аккаунт</h3>
-    <p>Для публикаций требуется аккаунт с логином и паролем (или вход через Google). При регистрации по логину и паролю пользователь однократно подтверждает e-mail (6-значным кодом) или Telegram (через бота) — это защищает сервис от автоматических регистраций; сервис сохраняет только необратимый хеш контакта, один контакт может быть привязан только к одному аккаунту. Пользователь отвечает за сохранность пароля. Восстановление пароля не предусмотрено, так как сервис не хранит контактных данных в открытом виде.</p>
+    <p>Для публикаций требуется аккаунт с логином и паролем (или вход через Google). При регистрации по логину и паролю пользователь однократно подтверждает e-mail (6-значным кодом) или Telegram (через бота) — это защищает сервис от автоматических регистраций; сервис сохраняет только необратимый хеш контакта, один контакт может быть привязан только к одному аккаунту. Пользователь отвечает за сохранность пароля. Восстановление пароля доступно по e-mail или Telegram, подтверждённому при регистрации: сервис сверяет необратимый криптографический хеш контакта (HMAC-SHA256) и отправляет одноразовый 6-значный код, действующий 15 минут (не более 5 попыток ввода). Сам адрес или номер чата на сервере не сохраняется. До ввода верного кода аккаунт не изменяется; после смены пароля все прежние сеансы завершаются. Восстановление недоступно для аккаунтов со входом через Google и для учётной записи администратора.</p>
     <h3>4. Правила публикаций и использования ИИ-анализатора отписок</h3>
     <ul>
       <li>запрещено публиковать персональные данные (свои и чужие), сведения, составляющие охраняемую законом тайну, оскорбления и заведомо ложную информацию;</li>
@@ -1029,7 +1058,7 @@
     <p><b>«Khalen K» пайдаланушының атынан өтініштерді, шағымдарды және талап қоюларды жібермейді</b> және оның мүдделерін білдірмейді: пайдаланушы фактілер мен көрсетілген нормаларды өзі тексереді, құжатқа өзінің электрондық цифрлық қолтаңбасымен (ЭЦҚ) қол қояды және оны eOtinish немесе «Сот кабинеті» арқылы өз атынан жібереді.</p>
     <p>Жауаптарды ЖИ-талдағыш ӘРПК бойынша екі кезеңде детерминистік талдау жүргізеді; нормаларға сілтемелер «Әділет» НҚА АЖ эталондық банкіне (adilet.zan.kz) апарады. Тек иесіздендірілген мәтін өңделеді, өңдеу барысы нақты аяқталған кезеңдер бойынша ағынмен көрсетіледі. ЖИ-модель уақытша қолжетімсіз болғанда сервис оның жауабын үлгілік дайындамалармен алмастырмайды: сұрау орындалмайды және күндік лимиттен шегерілмейді, оны кейінірек қайталауға болады. Жасалған мәтін «Жасанды интеллект туралы» ҚР № 230-VIII Заңына сәйкес таңбаланады.</p>
     <h3>3. Аккаунт</h3>
-    <p>Жарияланымдар үшін логині мен құпиясөзі бар аккаунт қажет (немесе Google арқылы кіру). Логин мен құпиясөз арқылы тіркелу кезінде пайдаланушы e-mail-ды (6 санды кодпен) немесе Telegram-ды (бот арқылы) бір рет растайды — бұл сервисті автоматты тіркелулерден қорғайды; сервис байланыстың тек қайтымсыз хешін сақтайды, бір байланыс тек бір аккаунтқа байланыстырыла алады. Пайдаланушы құпиясөздің сақталуына жауап береді. Сервис байланыс деректерін ашық түрде сақтамайтындықтан, құпиясөзді қалпына келтіру көзделмеген.</p>
+    <p>Жарияланымдар үшін логині мен құпиясөзі бар аккаунт қажет (немесе Google арқылы кіру). Логин мен құпиясөз арқылы тіркелу кезінде пайдаланушы e-mail-ды (6 санды кодпен) немесе Telegram-ды (бот арқылы) бір рет растайды — бұл сервисті автоматты тіркелулерден қорғайды; сервис байланыстың тек қайтымсыз хешін сақтайды, бір байланыс тек бір аккаунтқа байланыстырыла алады. Пайдаланушы құпиясөздің сақталуына жауап береді. Құпиясөзді тіркелу кезінде расталған e-mail немесе Telegram арқылы қалпына келтіруге болады: сервис байланыстың қайтымсыз криптографиялық хешін (HMAC-SHA256) салыстырады және 15 минут жарамды бір реттік 6 санды код жібереді (енгізу әрекеттері 5-тен аспайды). Мекенжайдың немесе чат нөмірінің өзі серверде сақталмайды. Дұрыс код енгізілгенге дейін аккаунт өзгермейді; құпиясөз ауыстырылғаннан кейін барлық бұрынғы сеанстар аяқталады. Google арқылы кіретін аккаунттар мен әкімшінің есептік жазбасы үшін қалпына келтіру қолжетімсіз.</p>
     <h3>4. Жарияланымдар және Жауаптарды ЖИ-талдағышты пайдалану қағидалары</h3>
     <ul>
       <li>дербес деректерді (өзіңіздің де, басқалардың да), заңмен қорғалатын құпияны құрайтын мәліметтерді, қорлауларды және көрінеу жалған ақпаратты жариялауға тыйым салынады;</li>
@@ -1059,7 +1088,7 @@
     <p><b>“Khalen K” does not send appeals, complaints or claims on the user’s behalf</b> and does not represent the user: the user personally checks the facts and the provisions cited, signs the document with their own electronic digital signature (EDS) and sends it through eOtinish or the Court Office (“Судебный кабинет”) in their own name.</p>
     <p>The AI Response Analyzer performs a deterministic two-stage analysis under the APPC; links to legal provisions lead to the reference bank of the Adilet legal database (adilet.zan.kz). Only anonymised text is processed, and progress is shown as a stream of the stages actually completed. When the AI model is temporarily unavailable, the service does not replace its answer with template drafts: the request is not carried out and is not charged to the daily limit, and it can be repeated later. Generated text is labelled in accordance with Law of the RK No. 230-VIII “On Artificial Intelligence”.</p>
     <h3>3. Account</h3>
-    <p>An account with a username and password (or a Google sign-in) is required for posting. When signing up with a username and password, the user confirms an e-mail address (with a 6-digit code) or Telegram (via the bot) once — this protects the service from automated sign-ups; the service keeps only an irreversible hash of the contact, and one contact can be linked to only one account. The user is responsible for keeping the password safe. Password recovery is not provided because the service does not store contact details in readable form.</p>
+    <p>An account with a username and password (or a Google sign-in) is required for posting. When signing up with a username and password, the user confirms an e-mail address (with a 6-digit code) or Telegram (via the bot) once — this protects the service from automated sign-ups; the service keeps only an irreversible hash of the contact, and one contact can be linked to only one account. The user is responsible for keeping the password safe. The password can be recovered with the e-mail or Telegram confirmed at sign-up: the service compares an irreversible cryptographic hash of the contact (HMAC-SHA256) and sends a one-time 6-digit code valid for 15 minutes (at most 5 attempts). The address or chat number itself is not stored on the server. Until the right code is entered the account is not changed; after the password is changed every earlier session ends. Recovery is not available for Google sign-in accounts or for the administrator account.</p>
     <h3>4. Rules for posting and for using the AI Response Analyzer</h3>
     <ul>
       <li>it is prohibited to publish personal data (your own or anyone else’s), information constituting a secret protected by law, insults and knowingly false information;</li>
@@ -1130,7 +1159,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/i18n.js?v=73" defer></script>
-<script src="/app.js?v=73" defer></script>
+<script src="/i18n.js?v=74" defer></script>
+<script src="/app.js?v=74" defer></script>
 </body>
 </html>

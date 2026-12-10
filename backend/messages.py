@@ -231,6 +231,11 @@ MESSAGES = {
         "ru": "Этот Telegram уже привязан к другому аккаунту",
         "en": "This Telegram is already linked to another account",
     },
+    "reset_bad": {
+        "kk": "Қалпына келтіру коды қате немесе мерзімі өткен. Жаңа код сұраңыз.",
+        "ru": "Неверный или просроченный код восстановления. Запросите новый код.",
+        "en": "The recovery code is wrong or has expired. Please request a new code.",
+    },
     "analysis_running": {
         "kk": "Алдыңғы сұрауыңыз әлі өңделуде — оның нәтижесін күтіңіз. Жаңа талдауды ағымдағысы аяқталғаннан кейін "
               "бастауға болады.",

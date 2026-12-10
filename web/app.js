@@ -705,6 +705,7 @@ function setAuthMode(m) {
   $('#auth-submit').textContent = t(m === 'login' ? 'auth.submitLogin' : 'auth.submitRegister');
   $('#password').autocomplete = m === 'login' ? 'current-password' : 'new-password';
   $('#register-extra').hidden = m === 'login';
+  $('#forgot-open').hidden = m !== 'login';
   $('#auth-msg').textContent = '';
   updateAuthButton();
 }
@@ -1095,6 +1096,94 @@ $('#auth-form').addEventListener('submit', async (e) => {
     msg.textContent = t('err.network');
   } finally {
     updateAuthButton();
+  }
+});
+/* ---- password recovery: by the e-mail / Telegram CONFIRMED at sign-up. Step 1 asks for a code (e-mail: always the
+   same «sent» answer; Telegram: a one-time bot link, the bot sends the code to the confirmed chat), step 2 sends the
+   6-digit code + a new password. Until the right code the account is not touched at all. */
+let resetToken = null;
+const resetChannel = () => ($('input[name="reset-ch"]:checked') || {}).value || 'email';
+function resetShow(on) {
+  $('#reset-box').hidden = !on;
+  $('#auth-form').hidden = on;
+  $('#auth .seg').hidden = on;
+  resetToken = null;
+  $('#reset-step2').hidden = true;
+  $('#reset-tg-link').hidden = true;
+  $('#reset-msg').textContent = '';
+  $('#reset-code').value = '';
+  $('#reset-pass').value = '';
+  $('#reset-email-box').hidden = resetChannel() !== 'email';
+  if (on) $(resetChannel() === 'email' ? '#reset-email' : '#reset-send').focus();
+}
+$('#forgot-open').addEventListener('click', () => resetShow(true));
+$('#reset-back').addEventListener('click', () => resetShow(false));
+$$('input[name="reset-ch"]').forEach((r) => r.addEventListener('change', () => {
+  resetToken = null;
+  $('#reset-email-box').hidden = resetChannel() !== 'email';
+  $('#reset-step2').hidden = true;
+  $('#reset-tg-link').hidden = true;
+  $('#reset-msg').textContent = '';
+}));
+$('#reset-send').addEventListener('click', async () => {
+  const msg = $('#reset-msg');
+  msg.textContent = '';
+  const ch = resetChannel();
+  let win = null;
+  if (ch === 'email') {
+    const email = $('#reset-email').value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { msg.textContent = t('reg.needEmail'); return; }
+  } else {
+    win = window.open('about:blank', '_blank');      // opened synchronously: no popup blocker
+  }
+  $('#reset-send').disabled = true;
+  try {
+    const r = ch === 'email'
+      ? await postJson('password/reset/email', { email: $('#reset-email').value.trim() })
+      : await postJson('password/reset/telegram', {});
+    if (!r.ok) { if (win) win.close(); msg.textContent = apiError(r); return; }
+    $('#reset-step2').hidden = false;
+    if (ch === 'email') {
+      $('#reset-step-text').textContent = t('reset.sentEmail');
+    } else {
+      resetToken = r.data.reset_token;
+      const link = $('#reset-tg-link');
+      link.href = r.data.url;
+      link.textContent = t('reg.tgOpen', { bot: '@' + (r.data.url.split('t.me/')[1] || '').split('?')[0] });
+      link.hidden = false;
+      if (win) win.location.href = r.data.url;
+      $('#reset-step-text').textContent = t('reset.sentTg');
+    }
+    $('#reset-code').focus();
+  } catch (_) {
+    if (win) win.close();
+    msg.textContent = t('err.network');
+  } finally {
+    $('#reset-send').disabled = false;
+  }
+});
+$('#reset-confirm').addEventListener('click', async () => {
+  const msg = $('#reset-msg');
+  const code = $('#reset-code').value.replace(/\D/g, '');
+  const password = $('#reset-pass').value;
+  if (code.length !== 6) { msg.textContent = t('reset.needCode'); return; }
+  if (password.length < 6) { msg.textContent = t('auth.pwShort'); return; }
+  const ch = resetChannel();
+  const body = { channel: ch, code, password };
+  if (ch === 'email') body.email = $('#reset-email').value.trim();
+  else body.reset_token = resetToken || '';
+  $('#reset-confirm').disabled = true;
+  try {
+    const r = await postJson('password/reset/confirm', body);
+    if (!r.ok) { msg.textContent = apiError(r); return; }
+    $('#reset-email').value = '';
+    resetShow(false);
+    await loadMe();
+    toast(t('toast.pwReset'));
+  } catch (_) {
+    msg.textContent = t('err.network');
+  } finally {
+    $('#reset-confirm').disabled = false;
   }
 });
 $('#logout').addEventListener('click', async () => {

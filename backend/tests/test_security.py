@@ -158,8 +158,8 @@ cookie = next((v for k, v in h if k == "set-cookie" and v.startswith("khalen_tok
 check("session cookie: HttpOnly + Secure + SameSite=Lax + Path=/", s == 201 and all(
     x in cookie.lower() for x in ("httponly", "secure", "samesite=lax", "path=/")), cookie)
 tok = cookie.split(";", 1)[0].split("=", 1)[1]
-check("JWT in the cookie is signed (HS256) and carries no personal data",
-      set(json.loads(__import__("base64").urlsafe_b64decode(tok.split(".")[1] + "==")).keys()) <= {"sub", "iat", "exp"}, tok[:20])
+check("JWT in the cookie is signed (HS256) and carries no personal data (ep = session epoch counter)",
+      set(json.loads(__import__("base64").urlsafe_b64decode(tok.split(".")[1] + "==")).keys()) <= {"sub", "iat", "exp", "ep"}, tok[:20])
 s, d, *_ = call("POST", "/api/logout", headers=[("origin", "https://evil.example")])
 check("CSRF: POST from a foreign Origin -> 403 csrf", s == 403 and d["code"] == "csrf", (s, d))
 s, d, *_ = call("DELETE", "/api/me/docs/1", cookie=tok, headers=[("sec-fetch-site", "cross-site")])

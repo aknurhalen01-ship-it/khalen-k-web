@@ -191,6 +191,23 @@ def code_email(code: str) -> tuple[str, str]:
     return subject, text
 
 
+def reset_email(code: str) -> tuple[str, str]:
+    """6-digit code that lets the owner of a Khalen K account set a new password (valid 15 minutes)."""
+    subject = f"Восстановление пароля Khalen K: {code}"
+    text = (f"Код для восстановления пароля Khalen K: {code}\n"
+            f"Khalen K құпиясөзін қалпына келтіру коды: {code}\n"
+            f"Your Khalen K password recovery code: {code}\n\n"
+            f"Код действует 15 минут. · 15 минут ішінде жарамды. · Valid for 15 minutes.\n\n"
+            f"Сервер не хранит ваш e-mail — только его необратимый хеш.\n"
+            f"Сервер e-mail-ыңызды сақтамайды — тек оның қайтымсыз хешін.\n"
+            f"The server does not store your e-mail — only its irreversible hash.\n\n"
+            f"Если вы не запрашивали восстановление, просто проигнорируйте письмо — пароль не изменится.\n"
+            f"Егер сіз сұрамаған болсаңыз, хатты елемеңіз — құпиясөз өзгермейді.\n"
+            f"If you did not ask for it, ignore this e-mail — your password stays the same.\n\n"
+            f"Khalen K\n{SITE}\n\n{_noreply()}\n")
+    return subject, text
+
+
 # Footer of every SOS e-mail: alerts have no time limit; the contact is erased once closed with a photo report
 KEEP_NOTE = ("Объявление хранится до оказания помощи; после закрытия фото-отчётом личный контакт стирается.\n"
              "Хабарландыру көмек көрсетілгенге дейін сақталады; жабылғаннан кейін байланыс деректері өшіріледі.\n"

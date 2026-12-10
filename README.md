@@ -56,6 +56,10 @@ $s=(Invoke-RestMethod https://khalen-k.com/api/status).attestation; $c=$s.commit
 - **Контакты не хранятся:** контакт в SOS-сигнале удаляется при закрытии; публичные страницы и `sitemap.xml`
   отдают только закрытые отчёты, без `contact_info`.
 - Строгий CSP (`script-src 'self'`, без inline-скриптов), rate-limiting в nginx, админ-API только для администратора.
+- **Восстановление пароля без хранения контактов:** по e-mail или Telegram, подтверждённому при регистрации, — сервер
+  сверяет только `HMAC-SHA256` контакта и присылает одноразовый 6-значный код (15 минут, не больше 5 попыток). До
+  верного кода аккаунт не меняется; после смены пароля все прежние сеансы завершаются. Администратор и аккаунты Google
+  так не восстанавливаются.
 - **Поддержка без слежки:** в разделе «Поддержать» нет виджетов, скриптов, `iframe` и трекеров DonationAlerts —
   только внешняя ссылка с `target="_blank" rel="noopener noreferrer"`. До осознанного клика сторонний сервис не
   получает ни IP-адрес посетителя, ни адрес страницы.
@@ -161,6 +165,10 @@ Maintenance mode is the `sleep_mode` flag (currently off).
 - **No stored contacts:** an SOS reporter's contact is deleted on closing; public pages and `sitemap.xml` show
   closed reports only, never `contact_info`.
 - Strict CSP (`script-src 'self'`, no inline scripts), nginx rate limiting, admin API for the administrator only.
+- **Password recovery without storing contacts:** by the e-mail or Telegram confirmed at sign-up — the server compares
+  only the `HMAC-SHA256` of the contact and sends a one-time 6-digit code (15 minutes, at most 5 attempts). Until the
+  right code the account is not changed; after the password change every earlier session ends. The administrator and
+  Google accounts cannot be recovered this way.
 - **Support without tracking:** the «Support» section has no DonationAlerts widgets, scripts, `iframe`s or trackers —
   only an external link with `target="_blank" rel="noopener noreferrer"`. Until a deliberate click the third-party
   service receives neither the visitor's IP address nor the page address.
