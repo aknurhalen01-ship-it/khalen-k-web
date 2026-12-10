@@ -19,6 +19,8 @@
   (a repeat would only burn the per-minute quota or the time budget). A transient 503 UNAVAILABLE or a network
   error (connect / proxy / protocol, NOT a timeout) -> ONE more attempt of the same model after RETRY_PAUSE (1.5 s)
   if the budget allows, then the next model. One attempt: GEMINI_TIMEOUT (55 s); the whole run: GEMINI_BUDGET.
+  If the whole chain failed ONLY with 503 / network errors (no 429) and >= CHAIN_RETRY_MIN_LEFT (25 s) of the budget
+  are left, the run waits CHAIN_PAUSE (11 s) and goes through the chain ONE more time (on the next key of the pool).
 * Route: ONLY through GEMINI_PROXY_URL (Cloudflare WARP, socks5://127.0.0.1:40000). There is no direct fallback:
   from the server's own IP Google always answers 400 FAILED_PRECONDITION «User location is not supported».
 * Server-side guarantees (finalize): adilet_url validated (APPC -> the canonical K2000000350 URL in the
@@ -119,6 +121,11 @@ BUDGET = float(os.environ.get("GEMINI_BUDGET", "120"))    # the whole run: 2 ful
 SWITCH_STATUSES = {429, 503}                               # quota / overload: never answered by this model now
 RETRY_STATUSES = {503}                                     # transient UNAVAILABLE: one more try of the same model
 RETRY_PAUSE = 1.5                                          # s before that one repeat (429 is never repeated)
+# A wave of Google-side overload: when the WHOLE chain failed only with transient errors (503 UNAVAILABLE / a network
+# error — no 429, no timeout, no unusable answer) and at least CHAIN_RETRY_MIN_LEFT s of the budget are left, wait
+# CHAIN_PAUSE s and run the chain ONE more time (a 503 is not charged to the quota). 25 + 11 s still fit nginx's 140 s.
+CHAIN_PAUSE = 11.0
+CHAIN_RETRY_MIN_LEFT = 25.0
 # Optional egress proxy ONLY for the Gemini calls (e.g. a local Cloudflare WARP SOCKS5 proxy,
 # socks5://127.0.0.1:40000) — the rest of the server keeps its own route.
 PROXY = os.environ.get("GEMINI_PROXY_URL", "").strip() or None
@@ -670,8 +677,10 @@ async def _generate(system: str, user_text: str, deadline: float) -> tuple[str, 
     if _cooldown_until.get(k, 0.0) > _clock():
         print("gemini: every key is resting, trying", _label(k), flush=True)
     spent: set[int] = set()                                # keys that answered 429 in THIS run
+    second_pass = False
     while True:
         switch_to = None
+        transient_only = True                              # every failure of this pass was a 503 / network error
         for model in MODELS:
             for route in routes():
                 for attempt in (1, 2):
@@ -682,6 +691,8 @@ async def _generate(system: str, user_text: str, deadline: float) -> tuple[str, 
                     res, retryable, status = await _try(model, route, system, user_text, min(TIMEOUT, left), keys[k], k)
                     if res is not None:
                         return model, res
+                    if not (status == 503 or (status == 0 and retryable)):
+                        transient_only = False
                     if status == 429:
                         _rest(k)
                         spent.add(k)
@@ -698,7 +709,14 @@ async def _generate(system: str, user_text: str, deadline: float) -> tuple[str, 
             if switch_to is not None:
                 break
         if switch_to is None:
-            return None
+            left = deadline - time.monotonic()
+            if second_pass or spent or not transient_only or left < CHAIN_RETRY_MIN_LEFT:
+                return None
+            second_pass = True                             # Google is overloaded: one more pass after a pause
+            print("gemini: every model 503 / network error, chain again after", int(CHAIN_PAUSE), "s", flush=True)
+            await asyncio.sleep(CHAIN_PAUSE)
+            k = _pick_key(len(keys))
+            continue
         k = switch_to                                      # a fresh key: the chain again from the fastest model
 
 

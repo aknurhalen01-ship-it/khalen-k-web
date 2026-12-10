@@ -310,6 +310,7 @@ check("/api/lawyer/config: keys_count = the pool size, never a key or any part o
 
 # the model chain: 503 -> ONE repeat of the same model, then the next; 429 / timeout / invalid answer -> the next at once
 gemini.RETRY_PAUSE = 0.01                 # the real pause (1.5 s) is not needed to check the order of the calls
+gemini.CHAIN_PAUSE = 0.01                 # nor the 11 s pause before the second pass of the chain
 GEM.clear(); GEM_PLAN[gemini.MODELS[0]] = 503
 s, d = call("POST", "/api/lawyer/analyze", {"application": APP, "response": RESP}, tE)
 check("first model 503 twice -> one repeat, then the second model answers",
@@ -322,8 +323,8 @@ GEM_BAD.clear()
 used, n_docs = used_of(uE), docs_of(uE)
 GEM.clear(); GEM_PLAN.update({m: 503 for m in gemini.MODELS})
 s, d = call("POST", "/api/lawyer/analyze", {"application": APP, "response": RESP}, tE)
-check("every model 503 -> 503 ai_unavailable after two calls per model (one repeat each)",
-      s == 503 and d.get("code") == "ai_unavailable" and len(GEM) == 2 * len(gemini.MODELS), (s, len(GEM)))
+check("every model 503 -> one more pass after a pause, then 503 ai_unavailable (2 calls per model per pass)",
+      s == 503 and d.get("code") == "ai_unavailable" and len(GEM) == 4 * len(gemini.MODELS), (s, len(GEM)))
 check("…nothing stored, nothing charged", used_of(uE) == used and docs_of(uE) == n_docs, (used_of(uE), docs_of(uE)))
 GEM.clear(); GEM_PLAN.clear(); GEM_PLAN.update({gemini.MODELS[0]: 429, gemini.MODELS[1]: "timeout"})
 s, d = call("POST", "/api/lawyer/analyze", {"application": APP, "response": RESP}, tE)

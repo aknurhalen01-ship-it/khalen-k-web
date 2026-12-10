@@ -190,8 +190,18 @@ def test_gemini_retry_policy():
     assert run({m0: ["net", "net"], m1: ["ok"]}) == (m1, ok) and calls == [m0, m0, m1] and sleeps == [1.5]
     # a timeout: no repeat (it would eat the budget)
     assert run({m0: ["timeout"], m1: ["ok"]}) == (m1, ok) and calls == [m0, m1] and sleeps == []
-    # every model 503: exactly two calls per model, then None (-> 503 ai_unavailable)
-    assert run({}) is None and calls == [m0, m0, m1, m1, m2, m2] and sleeps == [1.5] * 3
+    # every model 503: two calls per model, then — Google overload, budget left — ONE more pass of the chain after
+    # an 11 s pause, then None (-> 503 ai_unavailable); never a third pass
+    assert gemini.CHAIN_PAUSE == 11.0 and gemini.CHAIN_RETRY_MIN_LEFT == 25.0
+    assert run({}) is None and calls == [m0, m0, m1, m1, m2, m2] * 2 and sleeps == [1.5] * 3 + [11.0] + [1.5] * 3
+    # the second pass answers: the overload wave passed during the pause
+    assert run({m0: [503, 503, "ok"], m1: [503, 503], m2: [503, 503]}) == (m0, ok)
+    assert calls == [m0, m0, m1, m1, m2, m2, m0] and sleeps == [1.5] * 3 + [11.0]
+    # a network error counts as transient too
+    assert run({m0: ["net", "net", "ok"], m1: ["net", "net"], m2: [503, 503]}) == (m0, ok) and 11.0 in sleeps
+    # not only transient errors in the pass (a timeout / a 429) -> no second pass
+    assert run({m0: ["timeout"], m1: [503, 503], m2: [503, 503]}) is None and 11.0 not in sleeps
+    assert run({m0: [429], m1: [503, 503], m2: [503, 503]}) is None and 11.0 not in sleeps and len(calls) == 5
 
     # no repeat when the pause would not leave the 3 s minimum of the budget
     calls.clear(); sleeps.clear()
@@ -200,6 +210,9 @@ def test_gemini_retry_policy():
     gemini._transport = httpx.MockTransport(lambda r: (calls.append(1), httpx.Response(503, json={}))[1])
     try:
         assert asyncio.run(gemini._generate("sys", "user", time.monotonic() + 4.0)) is None and len(calls) == 1
+        # less than 25 s of the budget left after an all-503 chain: no second pass, an honest None at once
+        calls.clear()
+        assert asyncio.run(gemini._generate("sys", "user", time.monotonic() + 20.0)) is None and len(calls) == 2
     finally:
         gemini.MODELS, gemini._transport, gemini.API_KEY = saved
 
