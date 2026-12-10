@@ -231,6 +231,14 @@ MESSAGES = {
         "ru": "Этот Telegram уже привязан к другому аккаунту",
         "en": "This Telegram is already linked to another account",
     },
+    "analysis_running": {
+        "kk": "Алдыңғы сұрауыңыз әлі өңделуде — оның нәтижесін күтіңіз. Жаңа талдауды ағымдағысы аяқталғаннан кейін "
+              "бастауға болады.",
+        "ru": "Ваш предыдущий запрос ещё обрабатывается — дождитесь его результата. Новый разбор можно запустить после "
+              "завершения текущего.",
+        "en": "Your previous request is still being processed — please wait for its result. A new analysis can be "
+              "started once the current one finishes.",
+    },
     "ai_limit": {
         "kk": "Бүгінгі ЖИ-талдаулар лимиті ({n}) таусылды — ертең қайталап көріңіз",
         "ru": "Дневной лимит ИИ-разборов ({n}) исчерпан — повторите завтра",

@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import time
 
 TMP = tempfile.mkdtemp()
 os.environ.update({"KHALEN_DB": os.path.join(TMP, "t.db"), "JWT_SECRET": "x" * 48, "ANALYTICS_SALT": "a" * 64,
@@ -307,6 +308,22 @@ cfg = call("GET", "/api/lawyer/config")[1]
 check("/api/lawyer/config: ai = true with the model list", cfg["ai"] is True and cfg["models"] == gemini.MODELS, cfg)
 check("/api/lawyer/config: keys_count = the pool size, never a key or any part of it",
       cfg.get("keys_count") == 1 and gemini.API_KEY not in json.dumps(cfg) and gemini.API_KEY[:6] not in json.dumps(cfg), cfg)
+
+# one analysis per user at a time: while the first run of this user is going (or waits in the queue) a second one
+# gets 409 «analysis_running» on both endpoints — nothing charged, nothing stored, no AI call
+used, n_docs, n_gem = used_of(uE), docs_of(uE), len(GEM)
+app._ACTIVE_RUNS[uE] = time.monotonic()
+for path in ("/api/lawyer/analyze", "/api/lawyer/analyze-stream"):
+    s409, d409 = call("POST", path, {"application": APP, "response": RESP}, tE)
+    check(f"{path}: a second parallel run of the same user -> 409 analysis_running",
+          s409 == 409 and d409.get("code") == "analysis_running" and "обрабатывается" in d409.get("detail", ""),
+          (s409, d409))
+check("…the refused run called no AI, charged nothing and stored nothing",
+      used_of(uE) == used and docs_of(uE) == n_docs and len(GEM) == n_gem, (used_of(uE), docs_of(uE), len(GEM)))
+app._ACTIVE_RUNS[uE] = time.monotonic() - app._RUN_STALE - 1          # a stale claim (a stream that never started)
+s200, _ = call("POST", "/api/lawyer/analyze", {"application": APP, "response": RESP}, tE)
+check("…a stale claim does not block the user; after a run the claim is released",
+      s200 == 200 and uE not in app._ACTIVE_RUNS, (s200, app._ACTIVE_RUNS))
 
 # the model chain: 503 -> ONE repeat of the same model, then the next; 429 / timeout / invalid answer -> the next at once
 gemini.RETRY_PAUSE = 0.01                 # the real pause (1.5 s) is not needed to check the order of the calls

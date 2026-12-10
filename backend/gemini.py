@@ -46,6 +46,7 @@
 import asyncio
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -142,6 +143,10 @@ QUEUE_MAX_WAIT = 600.0
 QUEUE_MIN_LEFT = 30.0
 QUEUE_PULSE = 5.0
 QUEUE_MAX_ROUNDS = 40                                      # a safety net on the number of waits in one run
+# A pipeline instead of a «crowd hit»: at most max(1, len(KEYS)) Gemini HTTP calls are in flight at once (3 with 3
+# keys) — the others wait for a slot in QUEUE_PULSE pieces (also «queued» pulses); and a run leaving a key-rest wait
+# sleeps a random QUEUE_JITTER first, so 20 waiting runs do not reach the API in the same millisecond.
+QUEUE_JITTER = (0.2, 1.0)
 # Optional egress proxy ONLY for the Gemini calls (e.g. a local Cloudflare WARP SOCKS5 proxy,
 # socks5://127.0.0.1:40000) — the rest of the server keeps its own route.
 PROXY = os.environ.get("GEMINI_PROXY_URL", "").strip() or None
@@ -680,8 +685,58 @@ async def _try(model: str, route: str | None, system: str, user_text: str, timeo
     return None, False, 200
 
 
-async def _no_progress(_stage: str, elapsed_sec: int = 0, wait_sec: int = 0) -> None:
+async def _no_progress(_stage: str, elapsed_sec: int = 0, wait_sec: int = 0, queue_len: int = 0) -> None:
     pass
+
+
+_slot_state: dict = {}                  # the event loop -> its semaphore of in-flight Gemini calls
+_waiting = 0                            # runs waiting now (for a key's rest to end or for a free slot)
+
+
+def _slots() -> asyncio.Semaphore:
+    """The semaphore of in-flight Gemini calls: max(1, pool size) permits, one per event loop (tests run several)."""
+    loop, n = asyncio.get_running_loop(), max(1, keys_count())
+    if _slot_state.get("loop") is not loop or _slot_state.get("n") != n:
+        _slot_state.update(loop=loop, n=n, sem=asyncio.Semaphore(n))
+    return _slot_state["sem"]
+
+
+def queue_len() -> int:
+    """How many runs wait in the queue right now (the number only)."""
+    return _waiting
+
+
+def _queue(delta: int) -> None:
+    global _waiting
+    with _key_lock:
+        _waiting = max(0, _waiting + delta)
+
+
+async def _acquire_slot(deadline: float, started: float, on_progress, should_stop) -> asyncio.Semaphore | None:
+    """One of the max(1, len(KEYS)) slots for a Gemini HTTP call. While none is free the run waits in QUEUE_PULSE
+    pieces, sending on_progress("queued", …, queue_len) — None when the client went away or less than
+    QUEUE_MIN_LEFT s of the ceiling remain."""
+    sem = _slots()
+    if not sem.locked():
+        await sem.acquire()
+        return sem
+    _queue(+1)
+    try:
+        while True:
+            if should_stop():
+                print("gemini: the client went away, queue left", flush=True)
+                return None
+            if deadline - time.monotonic() < QUEUE_MIN_LEFT:
+                print("gemini: no free slot within the time budget", flush=True)
+                return None
+            await on_progress("queued", elapsed_sec=int(time.monotonic() - started), wait_sec=0, queue_len=queue_len())
+            try:
+                await asyncio.wait_for(sem.acquire(), QUEUE_PULSE)
+                return sem
+            except asyncio.TimeoutError:
+                continue
+    finally:
+        _queue(-1)
 
 
 def _never() -> bool:
@@ -696,7 +751,8 @@ async def _pause(seconds: float, started: float, on_progress, should_stop) -> bo
         if should_stop():
             print("gemini: the client went away, queue left", flush=True)
             return False
-        await on_progress("queued", elapsed_sec=int(time.monotonic() - started), wait_sec=int(left + 0.999))
+        await on_progress("queued", elapsed_sec=int(time.monotonic() - started), wait_sec=int(left + 0.999),
+                          queue_len=queue_len())
         piece = min(QUEUE_PULSE, left)
         await asyncio.sleep(piece)
         left -= piece
@@ -736,7 +792,15 @@ async def _generate(system: str, user_text: str, deadline: float, on_progress=_n
                     if left < 3:                           # the whole run must fit the ceiling
                         print("gemini: time budget used up", flush=True)
                         return None
-                    res, retryable, status = await _try(model, route, system, user_text, min(TIMEOUT, left), keys[k], k)
+                    slot = await _acquire_slot(deadline, started, on_progress, should_stop)    # the pipeline
+                    if slot is None:
+                        return None
+                    try:
+                        left = max(1.0, deadline - time.monotonic())
+                        res, retryable, status = await _try(model, route, system, user_text, min(TIMEOUT, left),
+                                                            keys[k], k)
+                    finally:
+                        slot.release()
                     if res is not None:
                         return model, res
                     if not (status == 503 or (status == 0 and retryable)):
@@ -770,8 +834,13 @@ async def _generate(system: str, user_text: str, deadline: float, on_progress=_n
                 print("gemini: every key is resting, no time left to wait", round(wait_s, 1), "s", flush=True)
                 return None
             print("gemini: every key is resting, queued for", round(wait_s, 1), "s", flush=True)
-            if not await _pause(wait_s, started, on_progress, should_stop):
-                return None
+            _queue(+1)
+            try:
+                if not await _pause(wait_s, started, on_progress, should_stop):
+                    return None
+                await asyncio.sleep(random.uniform(*QUEUE_JITTER))   # no crowd hit when the rest ends
+            finally:
+                _queue(-1)
             waited += wait_s
             spent.clear()
             k = _pick_key(len(keys))                       # the key that is free again: the chain from the fastest model

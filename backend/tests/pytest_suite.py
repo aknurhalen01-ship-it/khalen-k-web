@@ -207,7 +207,8 @@ def test_gemini_retry_policy():
     # 429 on the only key of the pool: no «overload» pass; the patient queue waits for that key (60.5 s in 5 s pulses)
     # and goes through the chain once more on it
     assert run({m0: [429], m1: [503, 503], m2: [503, 503]}) is None and len(calls) == 11
-    assert 60.0 <= sum(x for x in sleeps if x != 1.5) <= 61.0 and max(sleeps) == 5.0
+    # 60.5 s in 5 s pieces + the 0.2-1.0 s jitter (checked exactly in test_gemini_patient_queue_waits_for_a_free_key)
+    assert 60.6 <= sum(x for x in sleeps if x != 1.5) <= 62.0 and max(sleeps) == 5.0
 
     # no repeat when the pause would not leave the 3 s minimum of the budget
     calls.clear(); sleeps.clear()
@@ -367,8 +368,8 @@ def test_gemini_patient_queue_waits_for_a_free_key():
         sleeps.append(sec)
         now[0] += sec
 
-    async def on_progress(stage, elapsed_sec=0, wait_sec=0):
-        pulses.append((stage, wait_sec))
+    async def on_progress(stage, elapsed_sec=0, wait_sec=0, queue_len=0):
+        pulses.append((stage, wait_sec, queue_len))
 
     saved = (gemini.KEYS, gemini.MODELS, gemini._transport, gemini.asyncio.sleep, gemini._clock,
              dict(gemini._cooldown_until), gemini._rr_idx)
@@ -392,7 +393,9 @@ def test_gemini_patient_queue_waits_for_a_free_key():
         res, wall = run(70.0, gemini.QUEUE_MAX_WAIT)
         assert res == ("model-lite", ok), res
         assert len(pulses) == 15 and all(p[0] == "queued" for p in pulses) and pulses[0][1] == 71, pulses[:3]
-        assert max(sleeps) == 5.0 and 70.0 <= sum(sleeps) <= 71.0, sleeps
+        assert all(p[2] == 1 for p in pulses)                        # queue_len: this run is the one waiting
+        assert max(sleeps) == 5.0 and 70.7 <= sum(sleeps) <= 72.0, sleeps
+        assert 0.2 <= sleeps[-1] <= 1.0                              # the jitter right before the free key is used
         assert [c[1] for c in calls[:3]] == ["key#1"] * 3            # the 3 models on the resting key: all 429
         assert calls[-1][0] == "model-lite" and calls[-1][2] >= quota_back[0]
         # the same with the plain endpoint's 120 s: 15 s of rest fit, 110 s do not (< 30 s left after the wait)
@@ -422,7 +425,8 @@ def test_queue_status_reaches_the_page():
     src = lambda *p: open(os.path.join(*p), encoding="utf-8").read()                # noqa: E731
     app_py, js, i18n = src(_paths.BACKEND, "app.py"), src(web, "app.js"), src(web, "i18n.js")
     html, css = src(web, "index.html"), src(web, "app.css")
-    assert 'emit(stage, {"stage": stage, "elapsed": elapsed_sec, "wait": wait_sec})' in app_py
+    assert '{"stage": stage, "elapsed": elapsed_sec, "wait": wait_sec, "queue_len": queue_len}' in app_py
+    assert "t('prog.queueLen'" in js and "gate.status === 409" in js and "'prog.queueLen'" in i18n
     assert "on_progress=progress" in app_py and "gone=client_gone.is_set, patient=True" in app_py
     assert "client_gone.set()" in app_py
     assert "event === 'queued'" in js and "t('prog.queued'" in js and "setQueued" in js and "mmss(" in js
@@ -434,3 +438,55 @@ def test_queue_status_reaches_the_page():
     assert "proxy_read_timeout 300s;" in stream and "proxy_send_timeout 300s;" in stream
     assert 'id="prog-queue"' in html and 'role="status"' in html and ".prog-queue" in css
     assert "<script>" not in html and " style=" not in html.split('id="law-progress"')[1].split("</article>")[0]
+
+
+def test_gemini_pipeline_limits_parallel_calls_and_jitters():
+    """A pipeline instead of a «crowd hit»: with 3 keys at most 3 Gemini HTTP calls are in flight at once — the other
+    runs wait for a slot (with «queued» pulses and queue_len), and every run still gets its answer; leaving a key-rest
+    wait costs a random 0.2-1.0 s jitter (QUEUE_JITTER), so the waiting runs do not hit the API in one millisecond."""
+    import asyncio
+    import time
+
+    import httpx
+
+    import gemini
+
+    assert gemini.QUEUE_JITTER == (0.2, 1.0)
+    keys = ["pipe-key-one-1111111111111111", "pipe-key-two-2222222222222222", "pipe-key-three-333333333333333"]
+    ok = {"status": "out_of_scope", "area": "tax"}
+    active, peak, pulses = [0], [0], []
+
+    async def handler(request):
+        active[0] += 1
+        peak[0] = max(peak[0], active[0])
+        await asyncio.sleep(0.15)                      # a slow model: the calls overlap if nothing holds them back
+        active[0] -= 1
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(ok)}]}}]})
+
+    async def on_progress(stage, elapsed_sec=0, wait_sec=0, queue_len=0):
+        pulses.append((stage, queue_len))
+
+    saved = (gemini.KEYS, gemini.MODELS, gemini._transport, gemini.QUEUE_PULSE, dict(gemini._cooldown_until),
+             gemini._rr_idx)
+    gemini.KEYS, gemini.MODELS = list(keys), ["model-lite"]
+    gemini._transport, gemini.QUEUE_PULSE = httpx.MockTransport(handler), 0.05
+    gemini._cooldown_until.clear()
+
+    async def crowd(n):
+        dl = time.monotonic() + gemini.QUEUE_MAX_WAIT
+        return await asyncio.gather(*(gemini._generate("sys", "user", dl, on_progress) for _ in range(n)))
+
+    try:
+        res = asyncio.run(crowd(12))
+        assert all(r == ("model-lite", ok) for r in res), res
+        assert peak[0] == 3, peak                       # the pipeline: never more than len(KEYS) calls at once
+        assert pulses and all(st == "queued" and q >= 1 for st, q in pulses) and max(q for _, q in pulses) >= 5
+        assert gemini.queue_len() == 0                  # nobody is left counted as waiting
+        gemini.KEYS = keys[:1]                           # one key -> one call at a time
+        peak[0] = 0
+        asyncio.run(crowd(4))
+        assert peak[0] == 1
+    finally:
+        (gemini.KEYS, gemini.MODELS, gemini._transport, gemini.QUEUE_PULSE, cd, gemini._rr_idx) = saved
+        gemini._cooldown_until.clear()
+        gemini._cooldown_until.update(cd)

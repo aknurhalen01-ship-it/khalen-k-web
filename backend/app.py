@@ -1522,7 +1522,11 @@ async def lawyer_analyze(body: AnalyzeIn, user: sqlite3.Row = Depends(lawyer_use
     HTTP 503 {"detail": "ai_unavailable", "message": ...} in the user's language: nothing is stored in the
     archive and the daily limit is NOT charged. The daily limit itself -> HTTP 429 «ai_limit», also uncharged."""
     prep = _analyze_prepare(body, user)
-    status, payload = await _analyze_run(prep, user, LANG.get())
+    _claim_run(user)                                   # 409 while this user's previous run is still going
+    try:
+        status, payload = await _analyze_run(prep, user, LANG.get())
+    finally:
+        _release_run(user)
     if status == 403:
         return JSONResponse({"detail": payload["message"], "code": payload["code"]}, status_code=403)
     if status == 503:
@@ -1569,6 +1573,25 @@ def _never_gone() -> bool:
     return False
 
 
+# One analysis per user at a time: user id -> time.monotonic() of its start. A second parallel run (a second tab, a
+# double click) gets 409 «analysis_running» while the first one runs or waits in the queue. A claim older than the
+# longest possible run is stale (a stream that never started) and is dropped.
+_ACTIVE_RUNS: dict[int, float] = {}
+_RUN_STALE = gemini.QUEUE_MAX_WAIT + 120
+
+
+def _claim_run(user: sqlite3.Row) -> None:
+    now = time.monotonic()
+    started = _ACTIVE_RUNS.get(user["id"])
+    if started is not None and now - started < _RUN_STALE:
+        raise CodedError(409, "analysis_running", tr("analysis_running"))
+    _ACTIVE_RUNS[user["id"]] = now
+
+
+def _release_run(user: sqlite3.Row) -> None:
+    _ACTIVE_RUNS.pop(user["id"], None)
+
+
 async def _analyze_run(prep: dict, user: sqlite3.Row, lang: str, emit=_no_event, gone=_never_gone,
                        patient: bool = False) -> tuple[int, dict]:
     """The AI run itself -> (200, answer) | (503, {"message": ...}). `emit(event, data)` is awaited at the REAL
@@ -1580,10 +1603,10 @@ async def _analyze_run(prep: dict, user: sqlite3.Row, lang: str, emit=_no_event,
     async def step(name: str, status: str) -> None:
         await emit("step", {"step": name, "status": status})
 
-    async def progress(stage: str, elapsed_sec: int = 0, wait_sec: int = 0) -> None:
-        # the patient queue (every Gemini key rests after a 429, or Google is overloaded): a packet every 5 s —
-        # the stage name and seconds only, never a text
-        await emit(stage, {"stage": stage, "elapsed": elapsed_sec, "wait": wait_sec})
+    async def progress(stage: str, elapsed_sec: int = 0, wait_sec: int = 0, queue_len: int = 0) -> None:
+        # the patient queue (every Gemini key rests after a 429, Google is overloaded, or every call slot is busy):
+        # a packet every 5 s — the stage name, seconds and the number of waiting requests only, never a text
+        await emit(stage, {"stage": stage, "elapsed": elapsed_sec, "wait": wait_sec, "queue_len": queue_len})
 
     # second line of defence (the switch may have been turned on while the request waited): no SMAS generation
     # for an ordinary user, whatever reached this point — nothing charged, nothing stored, no AI call
@@ -1645,7 +1668,7 @@ def _sse(event: str, data: dict) -> str:
 @app.post("/api/lawyer/analyze-stream")
 async def lawyer_analyze_stream(body: AnalyzeIn, user: sqlite3.Row = Depends(lawyer_user)):
     """The same analysis as POST /api/lawyer/analyze, with REAL progress as Server-Sent Events (text/event-stream):
-    `queued` {"stage": "queued", "elapsed": <s>, "wait": <s>} — every 5 s while the run waits patiently for a free
+    `queued` {"stage": "queued", "elapsed": <s>, "wait": <s>, "queue_len": <n>} — every 5 s while the run waits for a free
     Gemini key (every key rests after a 429) or for Google's overload to pass; the ceiling is gemini.QUEUE_MAX_WAIT
     (600 s) and the wait ends as soon as the client goes away (the tab closed / reloaded);
     `step` {"step": sanitize|extract|qualify|verify, "status": running|done} — sent when the stage actually
@@ -1656,6 +1679,7 @@ async def lawyer_analyze_stream(body: AnalyzeIn, user: sqlite3.Row = Depends(law
     stored). Sign-in, consent, contact, 400 and the daily limit (429) are answered as plain JSON before the stream.
     Zero-Log: the events carry no text except the final result; nothing of it is printed."""
     prep = _analyze_prepare(body, user)
+    _claim_run(user)             # 409 while this user's previous run is still going (released when the run ends)
     lang = LANG.get()            # the language middleware resets LANG before a streamed body is sent
     queue: asyncio.Queue = asyncio.Queue()
 
@@ -1676,6 +1700,7 @@ async def lawyer_analyze_stream(body: AnalyzeIn, user: sqlite3.Row = Depends(law
             print("lawyer-stream: error", type(exc).__name__, flush=True)
             await emit("error", {"code": "server_error", "message": tr("server_error")})
         finally:
+            _release_run(user)
             await queue.put(None)
 
     client_gone = asyncio.Event()      # the browser closed / reloaded the tab: a queue wait ends at its next pulse

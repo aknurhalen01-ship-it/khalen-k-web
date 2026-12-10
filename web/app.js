@@ -1725,6 +1725,7 @@ function setStep(step, status) {                     // called ONLY for a real `
    the whole run (ticks every second, also between the packets); no stage is faked, the line goes away with the next
    real stage event. */
 let queuedSince = 0;
+let queueLen = 0;
 let runStartedAt = 0;
 const mmss = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -1733,18 +1734,21 @@ const mmss = (ms) => {
 function tickQueue() {
   const p = $('#prog-queue');
   if (!queuedSince) { p.hidden = true; p.textContent = ''; return; }
-  p.textContent = t('prog.queued', { t: mmss(Date.now() - (runStartedAt || queuedSince)) });
+  p.textContent = t('prog.queued', { t: mmss(Date.now() - (runStartedAt || queuedSince)) })
+    + (queueLen > 0 ? t('prog.queueLen', { n: queueLen }) : '');
   p.hidden = false;
 }
 function setQueued(data) {
   if (!data || data.stage !== 'queued') return;
   if (!queuedSince) queuedSince = Date.now();
+  queueLen = Math.max(0, Math.floor(Number(data.queue_len) || 0));
   tickQueue();
 }
 function stopProgress() {
   clearInterval(waitClock);
   waitClock = null;
   queuedSince = 0;
+  queueLen = 0;
   tickQueue();
   $('#law-progress').hidden = true;
 }
@@ -1834,6 +1838,7 @@ async function runAnalysis(payload, d) {
   if (!gate.ok) {
     $('#law-wizard').hidden = false;
     if (gate.status === 429) { msg.textContent = apiError(gate); return; }   // daily AI limit: nothing charged
+    if (gate.status === 409) { msg.textContent = apiError(gate); return; }   // the previous run is still going
     if (gate.status === 401) user = null;
     else if (gate.data && gate.data.code === 'verification_required' && user) user.contact_verified = false;
     lockDismissed = false;
