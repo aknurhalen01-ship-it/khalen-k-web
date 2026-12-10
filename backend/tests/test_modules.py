@@ -355,9 +355,15 @@ check("«Support» section: a view, a header tab and a footer link (KZ / RU / EN
       "'support'" in web.split("const VIEWS = ")[1].split("\n")[0] and 'href="#support" data-view="support"' in html
       and 'class="foot-support"' in html
       and all(f"'{k}': {{ kk: " in i18n for k in ("nav.support", "foot.support", "support.title", "support.lead",
-                                                  "support.item1", "support.item2", "support.item3", "support.btn",
+                                                  "support.item1", "support.item2", "support.item3",
+                                                  "support.item4a", "support.item4b", "support.btn",
                                                   "support.privacy", "support.legal"))
       and "Қолдау" in i18n and "'Support'" in i18n)
+items = sup[sup.index('<ol class="support-list">'):sup.index("</ol>")]
+check("«Support»: 4 items, the 4th (own compute node / LLM data center) links to Arnur with a plain <a href=\"/arnur\">",
+      items.count("<li") == 4 and '<a href="/arnur" data-route="arnur">Arnur</a>' in items
+      and "google.com" not in sup and "LLM дата-центра" in sup and "LLM дата-орталығын" in i18n
+      and "LLM data center" in i18n and not re.search(r"\son[a-z]+=", items))
 check("«Support»: the one DonationAlerts link donationalerts.com/r/khalenk, new tab, noopener noreferrer",
       'href="https://www.donationalerts.com/r/khalenk" target="_blank" rel="noopener noreferrer"' in sup
       and html.count("donationalerts.com") == 1)
