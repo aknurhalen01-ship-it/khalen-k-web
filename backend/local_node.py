@@ -32,8 +32,10 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
+from pii import scrub
+
 NODE_FILE = os.environ.get("LOCAL_NODE_FILE", "/etc/k-ai-local/node.json")
-TUNNEL_RE = re.compile(r"^https://[a-z0-9-]+\.trycloudflare\.com$")
+TUNNEL_RE = re.compile(r"^https://(?:[a-z0-9-]+\.trycloudflare\.com|[a-z0-9-]+\.khalen-k\.com)$")
 HEALTH_TIMEOUT = 3.0
 ASK_TIMEOUT = httpx.Timeout(180.0, connect=5.0)   # chat/draft: turn analysis + article pick + answer
 HISTORY_MAX_TURNS, HISTORY_MAX_CHARS = 4, 600
@@ -238,6 +240,30 @@ def _clean(d: dict) -> dict:
     }
 
 
+def _scrub_str(val: str) -> str:
+    cleaned, _ = scrub(val)
+    return cleaned
+
+
+def _scrub_ask_payload(body: LocalAskIn) -> dict:
+    """Mandatory server-side PII scrub before anything leaves for the home GPU node (Zero-PII):
+    question, every history text and the free-text lists of case_state (facts, missing_info,
+    search_terms). case_state["act"] and ["articles"] are left as they are on purpose: they are
+    validated codes / article numbers, and the scrubber could mask them as a case number or a date."""
+    data = body.model_dump()
+    data["question"] = _scrub_str(data["question"])
+    if data.get("history"):
+        data["history"] = [{"role": item["role"], "text": _scrub_str(item["text"])} for item in data["history"]]
+    cs = data.get("case_state")
+    if isinstance(cs, dict):
+        clean_cs = dict(cs)
+        for list_key in ("facts", "missing_info", "search_terms"):
+            if isinstance(clean_cs.get(list_key), list):
+                clean_cs[list_key] = [_scrub_str(x) if isinstance(x, str) else x for x in clean_cs[list_key]]
+        data["case_state"] = clean_cs
+    return data
+
+
 @router.post("/api/local-node/ask")
 async def local_node_ask(body: LocalAskIn):
     global _status_cache
@@ -250,7 +276,8 @@ async def local_node_ask(body: LocalAskIn):
         return _err(429, "busy", "Домашняя GTX 1060 сейчас занята другим запросом — попробуйте через минуту.")
     async with _ask_lock:
         try:
-            r = await _node_call(node, "POST", "/api/ask", ASK_TIMEOUT, body.model_dump())
+            clean_payload = _scrub_ask_payload(body)
+            r = await _node_call(node, "POST", "/api/ask", ASK_TIMEOUT, clean_payload)
         except httpx.TimeoutException:
             return _err(504, "timeout", "Узел не успел ответить. Попробуйте ещё раз или сократите текст.")
         except httpx.HTTPError:

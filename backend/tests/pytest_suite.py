@@ -4,6 +4,7 @@ throw-away database): python -m pytest -q backend/tests/pytest_suite.py
 Every suite runs with KHALEN_DB / SOS_PHOTO_DIR pointing into a fresh temp dir, and the last check
 verifies that the PRODUCTION photo folder was not touched by any test (the tests run on the live
 server during update.sh)."""
+import json
 import os
 import shutil
 import subprocess
@@ -76,3 +77,128 @@ def test_production_photos_untouched():
     now = dict(_snapshot(PROD_PHOTOS) or [])
     lost = [(n, size) for n, size in BEFORE if now.get(n) != size]
     assert not lost, f"tests removed or changed production photos: {lost}"
+
+
+def test_local_node_scrubs_pii_before_the_home_node():
+    """Zero-PII on the /local-ai route: question, history and case_state free text are scrubbed on the
+    server before the request leaves for the home GPU node; case_state act / articles stay intact;
+    a permanent tunnel host on khalen-k.com is accepted next to *.trycloudflare.com."""
+    import asyncio
+
+    import httpx
+
+    import local_node
+
+    iin, phone, fio = "900101300123", "+7 701 123 45 67", "Иванов Иван Иванович"
+    body = local_node.LocalAskIn(
+        question=f"Меня зовут {fio}, ИИН {iin}, телефон {phone}. Акимат не отвечает на обращение.",
+        mode="chat",
+        history=[{"role": "user", "text": f"Звонил с номера {phone}, ИИН {iin}"},
+                 {"role": "assistant", "text": "Уточните дату обращения."}],
+        case_state={"act": "APPK", "articles": ["76", "79-1"], "ready_for_draft": False,
+                    "facts": [f"Заявитель {fio}", f"ИИН {iin}", "Ответ не получен"],
+                    "missing_info": [f"Контакт {phone}"], "search_terms": ["срок ответа"]})
+    clean = local_node._scrub_ask_payload(body)
+
+    flat = json.dumps(clean, ensure_ascii=False)
+    for secret in (iin, "701 123 45 67", "Иванов", "Иван Иванович"):
+        assert secret not in flat, secret
+    assert "[ИИН_СКРЫТО]" in clean["question"] and "[ТЕЛЕФОН_СКРЫТО]" in clean["question"]
+    assert "[ФИО_СКРЫТО]" in clean["question"]
+    assert "[ИИН_СКРЫТО]" in clean["history"][0]["text"] and "[ТЕЛЕФОН_СКРЫТО]" in clean["history"][0]["text"]
+    assert clean["history"][1] == {"role": "assistant", "text": "Уточните дату обращения."}
+    assert clean["case_state"]["act"] == "APPK" and clean["case_state"]["articles"] == ["76", "79-1"]
+    assert "[ФИО_СКРЫТО]" in clean["case_state"]["facts"][0] and "[ИИН_СКРЫТО]" in clean["case_state"]["facts"][1]
+    assert clean["case_state"]["facts"][2] == "Ответ не получен"
+    assert "[ТЕЛЕФОН_СКРЫТО]" in clean["case_state"]["missing_info"][0]
+    assert body.question.count(iin) == 1           # the validated model itself is not mutated
+
+    # the endpoint really sends the scrubbed payload (node call mocked: nothing leaves the machine)
+    sent = []
+
+    async def fake_call(node, method, path, timeout, payload=None):
+        sent.append(payload)
+        return httpx.Response(200, json={"answer": "ok", "mode": "chat"})
+
+    orig = local_node._read_node, local_node._node_call
+    local_node._read_node = lambda: {"status": "online", "url": "https://gpu-node.khalen-k.com", "token": "t"}
+    local_node._node_call = fake_call
+    try:
+        out = asyncio.run(local_node.local_node_ask(body))
+    finally:
+        local_node._read_node, local_node._node_call = orig
+    assert out["answer"] == "ok" and sent and iin not in json.dumps(sent[0], ensure_ascii=False)
+
+    tr = local_node.TUNNEL_RE
+    assert tr.match("https://gpu-node.khalen-k.com") and tr.match("https://abc-def-1.trycloudflare.com")
+    for bad in ("https://khalen-k.com", "http://gpu-node.khalen-k.com", "https://gpu-node.khalen-k.com.evil.io",
+                "https://a.b.khalen-k.com", "https://gpu-node.khalen-k.com/path", "https://evil.com"):
+        assert not tr.match(bad), bad
+
+
+def test_gemini_retry_policy():
+    """Gemini model chain: a transient 503 UNAVAILABLE or a network error gets ONE repeat of the same model after
+    RETRY_PAUSE; 429 RESOURCE_EXHAUSTED and a timeout switch to the next model at once (no repeat); the defaults are
+    TIMEOUT 55 s / BUDGET 120 s and the chain holds only the models checked live (no 3.8-flash / 4-hydrogen)."""
+    import asyncio
+    import time
+
+    import httpx
+
+    import gemini
+
+    assert gemini.TIMEOUT == 55.0 and gemini.BUDGET == 120.0 and gemini.RETRY_PAUSE == 1.5
+    assert "gemini-3.8-flash" not in gemini.MODELS and "gemini-4-hydrogen" not in gemini.MODELS
+    ok = {"status": "out_of_scope", "area": "tax"}
+    m0, m1, m2 = "model-a", "model-b", "model-c"
+    calls, sleeps = [], []
+
+    def run(plan):
+        """plan: model -> list of outcomes in call order (int status, "ok", "timeout", "net")."""
+        calls.clear(); sleeps.clear()
+        queue = {m: list(v) for m, v in plan.items()}
+
+        def handler(request):
+            model = request.url.path.rsplit("/", 1)[1].split(":")[0]
+            calls.append(model)
+            what = queue[model].pop(0) if queue.get(model) else 503
+            if what == "timeout":
+                raise httpx.ReadTimeout("slow", request=request)
+            if what == "net":
+                raise httpx.ConnectError("proxy down", request=request)
+            if what == "ok":
+                return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(ok)}]}}]})
+            name = {429: "RESOURCE_EXHAUSTED", 503: "UNAVAILABLE"}.get(what, "")
+            return httpx.Response(what, json={"error": {"status": name}})
+
+        async def fake_sleep(sec):
+            sleeps.append(sec)
+
+        saved = gemini.MODELS, gemini._transport, gemini.API_KEY, gemini.asyncio.sleep
+        gemini.MODELS, gemini._transport, gemini.API_KEY = [m0, m1, m2], httpx.MockTransport(handler), "test-key"
+        gemini.asyncio.sleep = fake_sleep
+        try:
+            return asyncio.run(gemini._generate("sys", "user", time.monotonic() + gemini.BUDGET))
+        finally:
+            gemini.MODELS, gemini._transport, gemini.API_KEY, gemini.asyncio.sleep = saved
+
+    # 503 then 200 on the repeat: the SAME model answers after one 1.5 s pause
+    assert run({m0: [503, "ok"]}) == (m0, ok) and calls == [m0, m0] and sleeps == [1.5]
+    # 429 RESOURCE_EXHAUSTED: no repeat, no pause — straight to the next model
+    assert run({m0: [429], m1: ["ok"]}) == (m1, ok) and calls == [m0, m1] and sleeps == []
+    # a network error (not a timeout): one repeat, then the next model
+    assert run({m0: ["net", "net"], m1: ["ok"]}) == (m1, ok) and calls == [m0, m0, m1] and sleeps == [1.5]
+    # a timeout: no repeat (it would eat the budget)
+    assert run({m0: ["timeout"], m1: ["ok"]}) == (m1, ok) and calls == [m0, m1] and sleeps == []
+    # every model 503: exactly two calls per model, then None (-> 503 ai_unavailable)
+    assert run({}) is None and calls == [m0, m0, m1, m1, m2, m2] and sleeps == [1.5] * 3
+
+    # no repeat when the pause would not leave the 3 s minimum of the budget
+    calls.clear(); sleeps.clear()
+    saved = gemini.MODELS, gemini._transport, gemini.API_KEY
+    gemini.MODELS, gemini.API_KEY = [m0], "test-key"
+    gemini._transport = httpx.MockTransport(lambda r: (calls.append(1), httpx.Response(503, json={}))[1])
+    try:
+        assert asyncio.run(gemini._generate("sys", "user", time.monotonic() + 4.0)) is None and len(calls) == 1
+    finally:
+        gemini.MODELS, gemini._transport, gemini.API_KEY = saved

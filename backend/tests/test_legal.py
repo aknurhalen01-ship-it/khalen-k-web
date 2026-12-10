@@ -304,11 +304,13 @@ check("response returns the sanitized texts for the UI", "[ИИН_СКРЫТО]"
 cfg = call("GET", "/api/lawyer/config")[1]
 check("/api/lawyer/config: ai = true with the model list", cfg["ai"] is True and cfg["models"] == gemini.MODELS, cfg)
 
-# the model chain: 429 / 503 / invalid answer -> the NEXT model, one attempt each, no retries of the same model
+# the model chain: 503 -> ONE repeat of the same model, then the next; 429 / timeout / invalid answer -> the next at once
+gemini.RETRY_PAUSE = 0.01                 # the real pause (1.5 s) is not needed to check the order of the calls
 GEM.clear(); GEM_PLAN[gemini.MODELS[0]] = 503
 s, d = call("POST", "/api/lawyer/analyze", {"application": APP, "response": RESP}, tE)
-check("first model 503 -> the second model answers (one attempt per model)",
-      s == 200 and d.get("model") == gemini.MODELS[1] and [g["model"] for g in GEM] == gemini.MODELS[:2], (s, [g["model"] for g in GEM]))
+check("first model 503 twice -> one repeat, then the second model answers",
+      s == 200 and d.get("model") == gemini.MODELS[1]
+      and [g["model"] for g in GEM] == [gemini.MODELS[0], gemini.MODELS[0], gemini.MODELS[1]], (s, [g["model"] for g in GEM]))
 GEM.clear(); GEM_PLAN.clear(); GEM_BAD.add(gemini.MODELS[0])
 s, d = call("POST", "/api/lawyer/analyze", {"application": APP, "response": RESP}, tE)
 check("first model returns unusable JSON -> the next model", s == 200 and d.get("model") == gemini.MODELS[1], (s, d.get("model")))
@@ -316,12 +318,12 @@ GEM_BAD.clear()
 used, n_docs = used_of(uE), docs_of(uE)
 GEM.clear(); GEM_PLAN.update({m: 503 for m in gemini.MODELS})
 s, d = call("POST", "/api/lawyer/analyze", {"application": APP, "response": RESP}, tE)
-check("every model 503 -> 503 ai_unavailable after one call per model",
-      s == 503 and d.get("code") == "ai_unavailable" and len(GEM) == len(gemini.MODELS), (s, len(GEM)))
+check("every model 503 -> 503 ai_unavailable after two calls per model (one repeat each)",
+      s == 503 and d.get("code") == "ai_unavailable" and len(GEM) == 2 * len(gemini.MODELS), (s, len(GEM)))
 check("…nothing stored, nothing charged", used_of(uE) == used and docs_of(uE) == n_docs, (used_of(uE), docs_of(uE)))
 GEM.clear(); GEM_PLAN.clear(); GEM_PLAN.update({gemini.MODELS[0]: 429, gemini.MODELS[1]: "timeout"})
 s, d = call("POST", "/api/lawyer/analyze", {"application": APP, "response": RESP}, tE)
-check("429 quota and a timeout also switch models: the last model answers",
+check("429 quota and a timeout switch models at once (no repeat): the last model answers",
       s == 200 and d.get("model") == gemini.MODELS[-1] and len(GEM) == len(gemini.MODELS), (s, d.get("model"), len(GEM)))
 GEM_PLAN.clear()
 with app.db() as c:                       # the chain tests above are not part of the cabinet below

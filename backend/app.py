@@ -1458,8 +1458,8 @@ async def lawyer_analyze(body: AnalyzeIn, user: sqlite3.Row = Depends(lawyer_use
     the browser and are anonymised again here. Scenario (gemini.scenario_of): both documents -> cross-check;
     the response only -> the subject is restored from it; no response (or target «application») -> a
     reasoned document from scratch. Gemini (deterministic, Structured Output JSON — gemini.py) runs as ONE
-    single-pass call (model chain gemini-3.5-flash-lite -> gemini-3.8-flash -> gemini-4-hydrogen, ONLY through
-    WARP, 35 s per attempt): the scope (criminal, labour, offences, land, tax and civil matters -> «out_of_scope» with a
+    single-pass call (model chain gemini-3.5-flash-lite -> gemini-3.5-flash -> gemini-3.6-flash, ONLY through
+    WARP, 55 s per attempt, one repeat on 503): the scope (criminal, labour, offences, land, tax and civil matters -> «out_of_scope» with a
     plain-words notice naming the area, nothing saved), the facts and the legal qualification: the model's own checks
     (competence / signer, time limits, hearing, requisites, jurisdiction, pre-trial order, wording risks),
     the demand-by-demand matrix, classification, analysis, articles with validated adilet.zan.kz links and

@@ -14,9 +14,11 @@
   the prompt), deterministic config (temperature 0.0, topP 0.1, topK 1; no frequencyPenalty / presencePenalty —
   rejected with HTTP 400 by Gemini 3.6+).
 * Model chain (MODELS): GEMINI_LITE_MODEL (gemini-3.5-flash-lite: fast, stable on the Free Tier, no «high demand»
-  503) -> GEMINI_MODEL (gemini-3.8-flash) -> GEMINI_FALLBACK_MODEL (gemini-4-hydrogen); the limited 2.5 series is
-  never used. NO blind repeats: 429 / 503 / a connection error / a timeout / an unusable answer -> the next model
-  at once, without a pause (a repeat would only burn the per-minute quota). One attempt: GEMINI_TIMEOUT (35 s).
+  503) -> GEMINI_MODEL (gemini-3.5-flash) -> GEMINI_FALLBACK_MODEL (gemini-3.6-flash); the limited 2.5 series is
+  never used. 429 RESOURCE_EXHAUSTED / a timeout / an unusable answer / any other status -> the next model at once
+  (a repeat would only burn the per-minute quota or the time budget). A transient 503 UNAVAILABLE or a network
+  error (connect / proxy / protocol, NOT a timeout) -> ONE more attempt of the same model after RETRY_PAUSE (1.5 s)
+  if the budget allows, then the next model. One attempt: GEMINI_TIMEOUT (55 s); the whole run: GEMINI_BUDGET.
 * Route: ONLY through GEMINI_PROXY_URL (Cloudflare WARP, socks5://127.0.0.1:40000). There is no direct fallback:
   from the server's own IP Google always answers 400 FAILED_PRECONDITION «User location is not supported».
 * Server-side guarantees (finalize): adilet_url validated (APPC -> the canonical K2000000350 URL in the
@@ -30,6 +32,7 @@
 * The whole run stays within GEMINI_BUDGET (120 s; nginx waits 140 s on /api/lawyer/analyze-stream). If every
   model on every route failed, analyze() returns None -> an honest 503 «ai_unavailable» (nothing stored, the
   daily limit not charged)."""
+import asyncio
 import json
 import os
 import re
@@ -42,17 +45,22 @@ API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateC
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 # The chain (December 2026, Google AI Studio; the limited 2.5 series is not used):
 #   1. gemini-3.5-flash-lite — fast and stable, the largest Free Tier quota, no «high demand» 503 (GEMINI_LITE_MODEL);
-#   2. gemini-3.8-flash      — the fast series-3 model, often overloaded on the Free Tier (GEMINI_MODEL);
-#   3. gemini-4-hydrogen     — the reserve when both are temporarily unavailable (GEMINI_FALLBACK_MODEL).
+#   2. gemini-3.5-flash      — the stable full Flash model, the reserve for long documents (GEMINI_MODEL);
+#   3. gemini-3.6-flash      — the second live reserve (GEMINI_FALLBACK_MODEL).
+# Checked on the production key through WARP on 2026-12-10: 3.5-flash-lite / 3.5-flash / 3.6-flash answer 200 with
+# the full result schema; gemini-3.8-flash, gemini-4-hydrogen, 3.7-flash and the 3.1 flash-lite models answered
+# 503 UNAVAILABLE on every call, so they are no longer in the chain.
 LITE_MODEL = "gemini-3.5-flash-lite"
 MODELS = [m for m in dict.fromkeys([
     os.environ.get("GEMINI_LITE_MODEL", "").strip() or LITE_MODEL,
-    os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.8-flash",
-    os.environ.get("GEMINI_FALLBACK_MODEL", "").strip() or "gemini-4-hydrogen",
+    os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.5-flash",
+    os.environ.get("GEMINI_FALLBACK_MODEL", "").strip() or "gemini-3.6-flash",
 ]) if m and not m.startswith("gemini-2.")]
-TIMEOUT = float(os.environ.get("GEMINI_TIMEOUT", "35"))   # one attempt: an overloaded model must not hold the user
-BUDGET = float(os.environ.get("GEMINI_BUDGET", "120"))    # the whole run, 3 × 35 s fits (nginx waits 140 s)
-SWITCH_STATUSES = {429, 503}                               # quota / overload: the next model, never a repeat
+TIMEOUT = float(os.environ.get("GEMINI_TIMEOUT", "55"))   # one attempt: room for a long document on a Flash model
+BUDGET = float(os.environ.get("GEMINI_BUDGET", "120"))    # the whole run: 2 full attempts fit (nginx waits 140 s)
+SWITCH_STATUSES = {429, 503}                               # quota / overload: never answered by this model now
+RETRY_STATUSES = {503}                                     # transient UNAVAILABLE: one more try of the same model
+RETRY_PAUSE = 1.5                                          # s before that one repeat (429 is never repeated)
 # Optional egress proxy ONLY for the Gemini calls (e.g. a local Cloudflare WARP SOCKS5 proxy,
 # socks5://127.0.0.1:40000) — the rest of the server keeps its own route.
 PROXY = os.environ.get("GEMINI_PROXY_URL", "").strip() or None
@@ -520,19 +528,30 @@ def _error_status(r: httpx.Response) -> str:
 
 
 async def _attempt(model: str, route: str | None, system: str, user_text: str, timeout: float) -> dict | None:
-    """ONE request. Returns the model's JSON or None (connection / proxy failure, timeout, 429 / 503, any other
-    status, an unusable answer) -> the next model. Zero-Log: model, route, HTTP status and Google's code name only."""
+    """ONE request. Returns the model's JSON or None. Zero-Log: model, route, HTTP status and Google's code name only.
+    Whether a failure is worth a repeat is decided in _try()."""
+    obj, _ = await _try(model, route, system, user_text, timeout)
+    return obj
+
+
+async def _try(model: str, route: str | None, system: str, user_text: str, timeout: float) -> tuple[dict | None, bool]:
+    """ONE request -> (the model's JSON or None, retryable). retryable = True only for a transient failure worth
+    one more attempt of the same model: 503 UNAVAILABLE or a network error that is NOT a timeout. A timeout, 429,
+    any other status and an unusable answer are final for this model."""
     via = "warp" if route else DIRECT
     try:
         async with _client(timeout, route) as client:
             r = await client.post(API.format(model=model), json=_payload(system, user_text, model),
                                   headers={"x-goog-api-key": API_KEY, "Content-Type": "application/json"})
-    except httpx.HTTPError as e:                   # timeout / connect / proxy (WARP) / protocol failure
+    except httpx.TimeoutException as e:           # the model is too slow: another try would eat the budget
         print("gemini:", model, via, "error", type(e).__name__, flush=True)
-        return None
+        return None, False
+    except httpx.HTTPError as e:                   # connect / proxy (WARP) / protocol failure: transient
+        print("gemini:", model, via, "error", type(e).__name__, flush=True)
+        return None, True
     if r.status_code != 200:
         print("gemini:", model, via, r.status_code, _error_status(r), flush=True)
-        return None
+        return None, r.status_code in RETRY_STATUSES
     print("gemini:", model, via, r.status_code, flush=True)
     if r.status_code == 200:
         try:
@@ -542,23 +561,29 @@ async def _attempt(model: str, route: str | None, system: str, user_text: str, t
         text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []) if isinstance(p, dict))
         obj = _parse_json(text)
         if obj is not None and _valid_result(obj):
-            return obj
+            return obj, False
         print("gemini:", model, via, "invalid JSON answer", flush=True)
-    return None
+    return None, False
 
 
 async def _generate(system: str, user_text: str, deadline: float) -> tuple[str, dict] | None:
-    """The model chain through the single route, ONE attempt per model, no pauses.
-    Returns (model, json) or None (every model failed or the time budget is used up)."""
+    """The model chain through the single route. Per model: one attempt, plus ONE repeat after RETRY_PAUSE when the
+    failure was transient (503 / a network error) and the budget still has room; 429, a timeout or an unusable
+    answer -> the next model at once. Returns (model, json) or None (every model failed or the budget is used up)."""
     for model in MODELS:
         for route in routes():
-            left = deadline - time.monotonic()
-            if left < 3:                                   # the whole run must fit nginx's proxy_read_timeout
-                print("gemini: time budget used up", flush=True)
-                return None
-            res = await _attempt(model, route, system, user_text, min(TIMEOUT, left))
-            if res is not None:
-                return model, res
+            for attempt in (1, 2):
+                left = deadline - time.monotonic()
+                if left < 3:                               # the whole run must fit nginx's proxy_read_timeout
+                    print("gemini: time budget used up", flush=True)
+                    return None
+                res, retryable = await _try(model, route, system, user_text, min(TIMEOUT, left))
+                if res is not None:
+                    return model, res
+                if attempt == 2 or not retryable or deadline - time.monotonic() - RETRY_PAUSE < 3:
+                    break
+                print("gemini:", model, "retry after", RETRY_PAUSE, "s", flush=True)
+                await asyncio.sleep(RETRY_PAUSE)
     return None
 
 
