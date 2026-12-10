@@ -644,7 +644,7 @@ document.addEventListener('click', (e) => {
 });
 
 /* ================================================================ router */
-const VIEWS = ['lawyer', 'feed', 'sos', 'arnur', 'me', 'account'];
+const VIEWS = ['lawyer', 'feed', 'sos', 'arnur', 'support', 'me', 'account'];
 const ARNUR_POST_RE = /^arnur-post-(\d{1,9})$/;          // share links: #arnur-post-{id}
 let authKnown = false;      // /api/me answered at least once
 const VICTORY_RE = /^victory-(\d{1,9})$/;                // /victories/{id}: the feed, scrolled to that story

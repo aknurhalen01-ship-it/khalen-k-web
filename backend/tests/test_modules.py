@@ -346,5 +346,30 @@ check("nginx: direct .apk under /kai/appk/ -> 403 (like /kchat/), version.json l
 check("CSP: the APPK page has no inline <script> / style=",
       " style=" not in appk and not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", appk))
 
+# ---------------------------------------------------------------- 6. «Поддержать / Қолдау / Support»
+css = open(os.path.join(_paths.WEB, "app.css"), encoding="utf-8").read()
+nginx_headers = open(os.path.join(_paths.WEB, "..", "deploy", "nginx", "khalen-headers.conf"), encoding="utf-8").read()
+sup =html[html.index('id="view-support"'):]
+sup = sup[:sup.index("</section>")]
+check("«Support» section: a view, a header tab and a footer link (KZ / RU / EN)",
+      "'support'" in web.split("const VIEWS = ")[1].split("\n")[0] and 'href="#support" data-view="support"' in html
+      and 'class="foot-support"' in html
+      and all(f"'{k}': {{ kk: " in i18n for k in ("nav.support", "foot.support", "support.title", "support.lead",
+                                                  "support.item1", "support.item2", "support.item3", "support.btn",
+                                                  "support.privacy", "support.legal"))
+      and "Қолдау" in i18n and "'Support'" in i18n)
+check("«Support»: the one DonationAlerts link donationalerts.com/r/khalenk, new tab, noopener noreferrer",
+      'href="https://www.donationalerts.com/r/khalenk" target="_blank" rel="noopener noreferrer"' in sup
+      and html.count("donationalerts.com") == 1)
+check("«Support»: no third-party widget — no iframe / script / embed / object / form, no DonationAlerts in JS or CSS",
+      not re.search(r"<(iframe|script|embed|object|form)\b", sup, re.I) and "donationalerts" not in web.lower()
+      and "donationalerts" not in css.lower() and "<iframe" not in html.lower())
+check("«Support»: the 42-VI note (voluntary help, not a payment for services) and the CSP stays strict",
+      "42-VI" in sup and 'data-i18n="support.legal"' in sup and " style=" not in html
+      and not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html)
+      and "script-src 'self'" in nginx_headers and "style-src 'self'" in nginx_headers
+      and "donationalerts" not in nginx_headers.lower())
+check("«Support»: the warm accent lives in app.css only", ".nav-support" in css and ".support-btn" in css)
+
 print(f"\n{'FAILED: ' + ', '.join(fails) if fails else 'all under-revision switch checks passed'}")
 raise SystemExit(1 if fails else 0)

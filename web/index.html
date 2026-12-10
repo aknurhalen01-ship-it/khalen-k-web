@@ -23,7 +23,7 @@
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Khalen K">
-<link rel="stylesheet" href="/app.css?v=68">
+<link rel="stylesheet" href="/app.css?v=69">
 </head>
 <body class="booting">
 <header class="topbar">
@@ -36,6 +36,7 @@
     <a href="#sos" data-view="sos"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="10" r="2"/><circle cx="10" cy="5.5" r="2"/><circle cx="14" cy="5.5" r="2"/><circle cx="17.5" cy="10" r="2"/><path d="M8 17.5c0-2.8 1.8-5 4-5s4 2.2 4 5c0 1.6-1.4 2.5-4 2.5s-4-.9-4-2.5z"/></svg><span class="nav-full" data-i18n="nav.sos">SOS: Хвостатые</span><span class="nav-short">SOS</span><span class="wip-badge wip-nav" data-wip="sos" hidden data-i18n="wip.badge">В доработке</span></a>
     <a href="#arnur" data-view="arnur"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5zM4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5M8 8h8M8 12h6"/></svg><span data-i18n="nav.arnur">Arnur</span></a>
     <a href="#me" data-view="me" id="nav-me" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>ME</span><span class="nav-badge" id="nav-me-badge" hidden></span></a>
+    <a href="#support" data-view="support" class="nav-support"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.2-9.3C1.7 8 3.6 4.5 7.1 4.5c2 0 3.6 1.1 4.9 2.9 1.3-1.8 2.9-2.9 4.9-2.9 3.5 0 5.4 3.5 4.3 6.7-1.7 4.7-9.2 9.3-9.2 9.3z"/></svg><span data-i18n="nav.support">Поддержать</span></a>
     <a href="#account" data-view="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span id="nav-account">Войти</span></a>
   </nav>
   <div class="lang-switch" role="group" data-i18n-aria="lang.group" aria-label="Язык интерфейса">
@@ -383,6 +384,27 @@
       <p class="muted" data-i18n="arnur.subtitle">Манифесты и монологи khalen — цели инициативы, принципы и подробные инструкции.</p>
     </div>
     <div id="arnur-list" class="arnur-list" aria-live="polite"><p class="muted" data-i18n="feed.loading">Загрузка…</p></div>
+  </section>
+
+  <!-- ============ Поддержать проект: только внешняя ссылка, без виджетов / скриптов / iframe DonationAlerts ============ -->
+  <section class="view support-page" id="view-support" hidden>
+    <div class="hero">
+      <h1 data-i18n="support.title">Поддержать проект</h1>
+    </div>
+    <article class="card support-card">
+      <span class="support-heart" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.2-9.3C1.7 8 3.6 4.5 7.1 4.5c2 0 3.6 1.1 4.9 2.9 1.3-1.8 2.9-2.9 4.9-2.9 3.5 0 5.4 3.5 4.3 6.7-1.7 4.7-9.2 9.3-9.2 9.3z"/></svg></span>
+      <p class="support-lead" data-i18n="support.lead">Khalen K развивается на волонтёрских началах — без инвесторов и платных подписок, все сервисы сайта бесплатны. Ваша поддержка помогает оплачивать инфраструктуру:</p>
+      <ol class="support-list">
+        <li data-i18n="support.item1">аренду облачного сервера (VPS) и резервного хранилища;</li>
+        <li data-i18n="support.item2">токены и квоты языковых моделей (Google Gemini API) для разбора отписок;</li>
+        <li data-i18n="support.item3">почтовый шлюз и продление домена khalen-k.com.</li>
+      </ol>
+      <a class="btn support-btn" id="support-donate" href="https://www.donationalerts.com/r/khalenk" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.2-9.3C1.7 8 3.6 4.5 7.1 4.5c2 0 3.6 1.1 4.9 2.9 1.3-1.8 2.9-2.9 4.9-2.9 3.5 0 5.4 3.5 4.3 6.7-1.7 4.7-9.2 9.3-9.2 9.3z"/></svg><span data-i18n="support.btn">Поддержать через DonationAlerts</span></a>
+      <p class="muted small support-note" data-i18n="support.privacy">Ссылка открывает сайт DonationAlerts в новой вкладке. На этой странице нет виджетов и скриптов DonationAlerts: до вашего клика сторонний сервис не получает ни ваш IP-адрес, ни другие данные.</p>
+      <p class="muted small support-note" data-i18n="support.noperks">Поддержка добровольна и не даёт преимуществ в обслуживании: все сервисы одинаково доступны всем.</p>
+      <p class="support-legal small"><span data-i18n="support.legal">Добровольная безвозмездная помощь гражданской инициативе без образования юридического лица в соответствии с Законом РК от 30.12.2016 № 42-VI «О волонтёрской деятельности». Не является оплатой услуг.</span>
+        (<a href="https://adilet.zan.kz/rus/docs/Z1600000042" target="_blank" rel="noopener noreferrer">adilet.zan.kz</a>)</p>
+    </article>
   </section>
 
   <!-- ============ ME (только администратор) ============ -->
@@ -755,6 +777,7 @@
     <a href="/arnur" data-route="arnur" data-i18n="foot.arnur">Инструкции по АППК РК — Arnur</a>
     <a href="/victories" data-route="feed" data-i18n="foot.victories">Лента побед по АППК</a>
     <a href="/sos/reports" data-route="sos/reports" data-i18n="foot.sos">Фото-отчёты спасения SOS: Хвостатые</a>
+    <a href="#support" class="foot-support" data-i18n="foot.support">❤️ Поддержать проект</a>
   </nav>
   <button class="btn ghost small sup-open" id="support-foot" type="button" data-support-open><span data-i18n="sup.open">💬 Обратиться к Khalen</span><span class="sup-dot" hidden></span></button>
   <button class="btn ghost small" id="install" type="button" hidden data-i18n="pwa.install">Установить приложение</button>
@@ -1099,7 +1122,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/i18n.js?v=68" defer></script>
-<script src="/app.js?v=68" defer></script>
+<script src="/i18n.js?v=69" defer></script>
+<script src="/app.js?v=69" defer></script>
 </body>
 </html>
