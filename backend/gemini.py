@@ -21,6 +21,9 @@
   if the budget allows, then the next model. One attempt: GEMINI_TIMEOUT (55 s); the whole run: GEMINI_BUDGET.
   If the whole chain failed ONLY with 503 / network errors (no 429) and >= CHAIN_RETRY_MIN_LEFT (25 s) of the budget
   are left, the run waits CHAIN_PAUSE (11 s) and goes through the chain ONE more time (on the next key of the pool).
+  Up to CHAIN_MAX_EXTRA_PASSES (3) such passes. If every key of the pool rests after a 429 and the chain failed, the
+  run waits patiently for the earliest key (QUEUE_MAX_WAIT = 600 s ceiling for the SSE stream, 120 s otherwise),
+  sending on_progress("queued", …) every QUEUE_PULSE (5 s); the wait ends at once when the client went away.
 * Route: ONLY through GEMINI_PROXY_URL (Cloudflare WARP, socks5://127.0.0.1:40000). There is no direct fallback:
   from the server's own IP Google always answers 400 FAILED_PRECONDITION «User location is not supported».
 * Server-side guarantees (finalize): adilet_url validated (APPC -> the canonical K2000000350 URL in the
@@ -101,8 +104,9 @@ def _pick_key(n: int, exclude: frozenset = frozenset(), fallback: bool = True) -
 
 
 def _rest(i: int) -> None:
+    """A 429 rests the key KEY_COOLDOWN from now — never shortening a longer rest it already has."""
     with _key_lock:
-        _cooldown_until[i] = _clock() + KEY_COOLDOWN
+        _cooldown_until[i] = max(_cooldown_until.get(i, 0.0), _clock() + KEY_COOLDOWN)
 # The chain (December 2026, Google AI Studio; the limited 2.5 series is not used):
 #   1. gemini-3.5-flash-lite — fast and stable, the largest Free Tier quota, no «high demand» 503 (GEMINI_LITE_MODEL);
 #   2. gemini-3.5-flash      — the stable full Flash model, the reserve for long documents (GEMINI_MODEL);
@@ -126,6 +130,18 @@ RETRY_PAUSE = 1.5                                          # s before that one r
 # CHAIN_PAUSE s and run the chain ONE more time (a 503 is not charged to the quota). 25 + 11 s still fit nginx's 140 s.
 CHAIN_PAUSE = 11.0
 CHAIN_RETRY_MIN_LEFT = 25.0
+CHAIN_MAX_EXTRA_PASSES = 3                                 # at most 3 more passes after an all-503 chain
+# Patient queue (peak load): every key of the pool rests after a 429 and the chain on the current key failed too ->
+# the run waits for the earliest key (its rest left + 0.5 s) in QUEUE_PULSE pieces, calling on_progress("queued", …)
+# on every piece (the SSE stream of /api/lawyer/analyze-stream sends a packet every 5 s, so nginx never times out),
+# then starts the chain on that key from the fastest model. The ceiling of the run: QUEUE_MAX_WAIT (600 s = 10 min)
+# for the SSE stream, BUDGET (120 s) for the plain /api/lawyer/analyze; a wait is only started when QUEUE_MIN_LEFT
+# (30 s) for the AI call itself remain after it — otherwise an honest None at once (-> 503 ai_unavailable). A client
+# that went away (the tab closed / reloaded) ends the wait at the next pulse.
+QUEUE_MAX_WAIT = 600.0
+QUEUE_MIN_LEFT = 30.0
+QUEUE_PULSE = 5.0
+QUEUE_MAX_ROUNDS = 40                                      # a safety net on the number of waits in one run
 # Optional egress proxy ONLY for the Gemini calls (e.g. a local Cloudflare WARP SOCKS5 proxy,
 # socks5://127.0.0.1:40000) — the rest of the server keeps its own route.
 PROXY = os.environ.get("GEMINI_PROXY_URL", "").strip() or None
@@ -664,20 +680,52 @@ async def _try(model: str, route: str | None, system: str, user_text: str, timeo
     return None, False, 200
 
 
-async def _generate(system: str, user_text: str, deadline: float) -> tuple[str, dict] | None:
+async def _no_progress(_stage: str, elapsed_sec: int = 0, wait_sec: int = 0) -> None:
+    pass
+
+
+def _never() -> bool:
+    return False
+
+
+async def _pause(seconds: float, started: float, on_progress, should_stop) -> bool:
+    """Waits `seconds` in QUEUE_PULSE pieces, calling on_progress("queued", elapsed_sec, wait_sec) before each piece.
+    False when the client went away (should_stop()) — the caller then gives up at once."""
+    left = seconds
+    while left > 0:
+        if should_stop():
+            print("gemini: the client went away, queue left", flush=True)
+            return False
+        await on_progress("queued", elapsed_sec=int(time.monotonic() - started), wait_sec=int(left + 0.999))
+        piece = min(QUEUE_PULSE, left)
+        await asyncio.sleep(piece)
+        left -= piece
+    return not should_stop()
+
+
+async def _generate(system: str, user_text: str, deadline: float, on_progress=_no_progress,
+                    should_stop=_never) -> tuple[str, dict] | None:
     """The model chain through the single route, on a key of the pool. Per model: one attempt, plus ONE repeat after
-    RETRY_PAUSE when the failure was transient (503 / a network error) and the budget still has room; a timeout or an
+    RETRY_PAUSE when the failure was transient (503 / a network error) and the time still has room; a timeout or an
     unusable answer -> the next model at once. 429 RESOURCE_EXHAUSTED -> this key rests KEY_COOLDOWN; if another key
     is free, the chain starts again from the first (fastest) model on it, else it goes on with the next model on this
-    key (no waiting). Returns (model, json) or None (every model failed or the budget is used up)."""
+    key. When the chain failed:
+      * every key rests (429) -> the patient queue: wait for the earliest key in 5 s pulses (on_progress("queued")),
+        while QUEUE_MIN_LEFT s stay before `deadline` after the wait, then the chain again on it;
+      * only 503 / network errors (no 429) -> up to CHAIN_MAX_EXTRA_PASSES more passes after CHAIN_PAUSE (pulsed too).
+    Returns (model, json) or None (every model failed, the ceiling `deadline` reached or the client went away)."""
     keys = _keys()
     if not keys:
         return None
+    started = time.monotonic()
     k = _pick_key(len(keys))
     if _cooldown_until.get(k, 0.0) > _clock():
         print("gemini: every key is resting, trying", _label(k), flush=True)
-    spent: set[int] = set()                                # keys that answered 429 in THIS run
-    second_pass = False
+    spent: set[int] = set()                                # keys that answered 429 since the last wait
+    extra_passes = 0
+    saw_429 = False                                        # a quota answer in this run: no «overload» extra pass
+    rounds = 0
+    waited = 0.0                                           # seconds spent in the queue / pauses (the clock of the pool)
     while True:
         switch_to = None
         transient_only = True                              # every failure of this pass was a 503 / network error
@@ -685,7 +733,7 @@ async def _generate(system: str, user_text: str, deadline: float) -> tuple[str, 
             for route in routes():
                 for attempt in (1, 2):
                     left = deadline - time.monotonic()
-                    if left < 3:                           # the whole run must fit nginx's proxy_read_timeout
+                    if left < 3:                           # the whole run must fit the ceiling
                         print("gemini: time budget used up", flush=True)
                         return None
                     res, retryable, status = await _try(model, route, system, user_text, min(TIMEOUT, left), keys[k], k)
@@ -694,6 +742,7 @@ async def _generate(system: str, user_text: str, deadline: float) -> tuple[str, 
                     if not (status == 503 or (status == 0 and retryable)):
                         transient_only = False
                     if status == 429:
+                        saw_429 = True
                         _rest(k)
                         spent.add(k)
                         switch_to = _pick_key(len(keys), frozenset(spent), fallback=False)
@@ -708,23 +757,42 @@ async def _generate(system: str, user_text: str, deadline: float) -> tuple[str, 
                     break
             if switch_to is not None:
                 break
-        if switch_to is None:
-            left = deadline - time.monotonic()
-            if second_pass or spent or not transient_only or left < CHAIN_RETRY_MIN_LEFT:
-                return None
-            second_pass = True                             # Google is overloaded: one more pass after a pause
-            print("gemini: every model 503 / network error, chain again after", int(CHAIN_PAUSE), "s", flush=True)
-            await asyncio.sleep(CHAIN_PAUSE)
-            k = _pick_key(len(keys))
+        if switch_to is not None:
+            k = switch_to                                  # a fresh key: the chain again from the fastest model
             continue
-        k = switch_to                                      # a fresh key: the chain again from the fastest model
+        left = deadline - time.monotonic()
+        rounds += 1
+        if spent and _pick_key(len(keys), fallback=False) is None:          # every key of the pool rests (429)
+            with _key_lock:
+                wait_s = max(0.5, min(_cooldown_until.get(i, 0.0) for i in range(len(keys))) - _clock() + 0.5)
+            if (rounds > QUEUE_MAX_ROUNDS or left - wait_s < QUEUE_MIN_LEFT
+                    or waited + wait_s > QUEUE_MAX_WAIT - QUEUE_MIN_LEFT):
+                print("gemini: every key is resting, no time left to wait", round(wait_s, 1), "s", flush=True)
+                return None
+            print("gemini: every key is resting, queued for", round(wait_s, 1), "s", flush=True)
+            if not await _pause(wait_s, started, on_progress, should_stop):
+                return None
+            waited += wait_s
+            spent.clear()
+            k = _pick_key(len(keys))                       # the key that is free again: the chain from the fastest model
+            continue
+        if (saw_429 or not transient_only or extra_passes >= CHAIN_MAX_EXTRA_PASSES
+                or left - CHAIN_PAUSE < CHAIN_RETRY_MIN_LEFT or waited + CHAIN_PAUSE > QUEUE_MAX_WAIT - QUEUE_MIN_LEFT):
+            return None
+        extra_passes += 1                                  # Google is overloaded: the chain again after a pause
+        print("gemini: every model 503 / network error, chain again after", int(CHAIN_PAUSE), "s", flush=True)
+        if not await _pause(CHAIN_PAUSE, started, on_progress, should_stop):
+            return None
+        waited += CHAIN_PAUSE
+        k = _pick_key(len(keys))
 
 
 async def _no_step(_step: str, _status: str) -> None:
     pass
 
 
-async def analyze(application: str, response: str, meta: dict, lang: str = "ru", on_step=_no_step) -> dict | None:
+async def analyze(application: str, response: str, meta: dict, lang: str = "ru", on_step=_no_step,
+                  on_progress=_no_progress, should_stop=_never, max_wait: float | None = None) -> dict | None:
     """Single pass: the context is prepared locally, then ONE Gemini call (model chain × routes).
     Returns {"status": "in_scope" | "out_of_scope", "area": <AREAS or None>, "model": <model that answered>,
     "models": [that model], "result": <raw JSON, NOT finalised> | None}
@@ -732,10 +800,13 @@ async def analyze(application: str, response: str, meta: dict, lang: str = "ru",
     on_step(step, status) is awaited at the REAL moments of the run (the SSE progress of /api/lawyer/analyze-stream):
     ("extract", "running" / "done") around the local preparation of the context and the scenario,
     ("qualify", "running") right before the Gemini call, ("qualify", "done") once a valid answer arrived.
-    Only step names and statuses — never a text."""
+    Only step names and statuses — never a text. on_progress("queued", elapsed_sec=…, wait_sec=…) is awaited every
+    QUEUE_PULSE (5 s) while the run waits for a free key / for Google's overload to pass — an honest «in the queue»
+    status, never a faked stage. max_wait: the ceiling of the whole run (QUEUE_MAX_WAIT for the SSE stream; default
+    BUDGET); should_stop() -> True ends a queue wait at once (the client went away)."""
     if not enabled():
         return None
-    deadline = time.monotonic() + BUDGET
+    deadline = time.monotonic() + (max_wait or BUDGET)
     await on_step("extract", "running")
     lang_name = LANG_NAMES.get(lang, LANG_NAMES["ru"])
     user_text = _user_prompt(application, response, meta)
@@ -743,7 +814,7 @@ async def analyze(application: str, response: str, meta: dict, lang: str = "ru",
                            SERVICE_LINE.get(lang, SERVICE_LINE["ru"]))
     await on_step("extract", "done")
     await on_step("qualify", "running")
-    res = await _generate(system, user_text, deadline)
+    res = await _generate(system, user_text, deadline, on_progress, should_stop)
     if not res:
         return None
     model, obj = res

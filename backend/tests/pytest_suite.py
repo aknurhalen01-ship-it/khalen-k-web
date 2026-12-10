@@ -192,16 +192,22 @@ def test_gemini_retry_policy():
     assert run({m0: ["timeout"], m1: ["ok"]}) == (m1, ok) and calls == [m0, m1] and sleeps == []
     # every model 503: two calls per model, then — Google overload, budget left — ONE more pass of the chain after
     # an 11 s pause, then None (-> 503 ai_unavailable); never a third pass
-    assert gemini.CHAIN_PAUSE == 11.0 and gemini.CHAIN_RETRY_MIN_LEFT == 25.0
-    assert run({}) is None and calls == [m0, m0, m1, m1, m2, m2] * 2 and sleeps == [1.5] * 3 + [11.0] + [1.5] * 3
+    assert gemini.CHAIN_PAUSE == 11.0 and gemini.CHAIN_RETRY_MIN_LEFT == 25.0 and gemini.CHAIN_MAX_EXTRA_PASSES == 3
+    assert gemini.QUEUE_PULSE == 5.0
+    # every model 503 (a wave of Google overload): up to 3 more passes, each after an 11 s pause sent in 5 s pulses
+    assert run({}) is None and calls == [m0, m0, m1, m1, m2, m2] * 4
+    assert sleeps == ([1.5] * 3 + [5.0, 5.0, 1.0]) * 3 + [1.5] * 3
     # the second pass answers: the overload wave passed during the pause
     assert run({m0: [503, 503, "ok"], m1: [503, 503], m2: [503, 503]}) == (m0, ok)
-    assert calls == [m0, m0, m1, m1, m2, m2, m0] and sleeps == [1.5] * 3 + [11.0]
+    assert calls == [m0, m0, m1, m1, m2, m2, m0] and sleeps == [1.5] * 3 + [5.0, 5.0, 1.0]
     # a network error counts as transient too
-    assert run({m0: ["net", "net", "ok"], m1: ["net", "net"], m2: [503, 503]}) == (m0, ok) and 11.0 in sleeps
-    # not only transient errors in the pass (a timeout / a 429) -> no second pass
-    assert run({m0: ["timeout"], m1: [503, 503], m2: [503, 503]}) is None and 11.0 not in sleeps
-    assert run({m0: [429], m1: [503, 503], m2: [503, 503]}) is None and 11.0 not in sleeps and len(calls) == 5
+    assert run({m0: ["net", "net", "ok"], m1: ["net", "net"], m2: [503, 503]}) == (m0, ok) and sleeps[3:6] == [5.0, 5.0, 1.0]
+    # not only transient errors in the pass (a timeout) -> no extra pass
+    assert run({m0: ["timeout"], m1: [503, 503], m2: [503, 503]}) is None and 5.0 not in sleeps
+    # 429 on the only key of the pool: no «overload» pass; the patient queue waits for that key (60.5 s in 5 s pulses)
+    # and goes through the chain once more on it
+    assert run({m0: [429], m1: [503, 503], m2: [503, 503]}) is None and len(calls) == 11
+    assert 60.0 <= sum(x for x in sleeps if x != 1.5) <= 61.0 and max(sleeps) == 5.0
 
     # no repeat when the pause would not leave the 3 s minimum of the budget
     calls.clear(); sleeps.clear()
@@ -326,3 +332,105 @@ def test_gemini_prompt_whitespace_normalization_and_cap():
     assert body.count(f"max_length={gemini.MAX_DOC_CHARS})") == 2               # application + response -> 422 above
     big = gemini._user_prompt("а" * 70000, "б" * 70000, {"scenario": "both"})
     assert big.count("а") <= 60000 + 5 and "текст сокращён" in big and len(big) < 2 * 60000 + 500
+
+
+def test_gemini_patient_queue_waits_for_a_free_key():
+    """Peak load: every key of the pool rests after a 429 and the chain on the current key failed -> the patient queue:
+    the run waits for the earliest key in 5 s pulses, calling on_progress("queued", …) on every pulse (an SSE packet,
+    so nginx never times out), then answers from the fastest model. The ceiling: QUEUE_MAX_WAIT (600 s) for the SSE
+    stream, BUDGET (120 s) for the plain endpoint; a wait is only started when 30 s remain for the AI call after it,
+    otherwise an honest None at once (503 ai_unavailable); a client that went away ends the wait at once."""
+    import asyncio
+    import time
+
+    import httpx
+
+    import gemini
+
+    assert gemini.QUEUE_MAX_WAIT == 600.0 and gemini.QUEUE_MIN_LEFT == 30.0 and gemini.QUEUE_PULSE == 5.0
+    keys = ["pool-key-one-1111111111111111", "pool-key-two-2222222222222222", "pool-key-three-333333333333333"]
+    label = {k: f"key#{i + 1}" for i, k in enumerate(keys)}
+    ok = {"status": "out_of_scope", "area": "tax"}
+    now = [5000.0]
+    quota_back = [0.0]                       # Google's per-minute quota of every key is back at this (fake) time
+    calls, sleeps, pulses = [], [], []
+    gone = [False]
+
+    def handler(request):
+        model = request.url.path.rsplit("/", 1)[1].split(":")[0]
+        calls.append((model, label[request.headers["x-goog-api-key"]], now[0]))
+        if now[0] < quota_back[0]:
+            return httpx.Response(429, json={"error": {"status": "RESOURCE_EXHAUSTED"}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(ok)}]}}]})
+
+    async def fake_sleep(sec):
+        sleeps.append(sec)
+        now[0] += sec
+
+    async def on_progress(stage, elapsed_sec=0, wait_sec=0):
+        pulses.append((stage, wait_sec))
+
+    saved = (gemini.KEYS, gemini.MODELS, gemini._transport, gemini.asyncio.sleep, gemini._clock,
+             dict(gemini._cooldown_until), gemini._rr_idx)
+    gemini.KEYS, gemini.MODELS = list(keys), ["model-lite", "model-flash", "model-36"]
+    gemini._transport, gemini.asyncio.sleep, gemini._clock = httpx.MockTransport(handler), fake_sleep, (lambda: now[0])
+
+    def run(rest_s, ceiling, quota_after=None):
+        calls.clear(); sleeps.clear(); pulses.clear()
+        gemini._cooldown_until.clear()
+        gemini._rr_idx = 0
+        for i in range(3):                                   # every key of the pool rests for rest_s more seconds
+            gemini._cooldown_until[i] = now[0] + rest_s
+        quota_back[0] = now[0] + (rest_s if quota_after is None else quota_after)
+        t0 = time.monotonic()
+        res = asyncio.run(gemini._generate("sys", "user", time.monotonic() + ceiling, on_progress, lambda: gone[0]))
+        return res, time.monotonic() - t0
+
+    try:
+        # 1. every key rests 70 s (> 60 s), the SSE ceiling 600 s -> the chain on the earliest key gets 429, the run waits
+        #    ~70.5 s in the queue with a «queued» pulse every 5 s, then the free key answers from the fastest model (200)
+        res, wall = run(70.0, gemini.QUEUE_MAX_WAIT)
+        assert res == ("model-lite", ok), res
+        assert len(pulses) == 15 and all(p[0] == "queued" for p in pulses) and pulses[0][1] == 71, pulses[:3]
+        assert max(sleeps) == 5.0 and 70.0 <= sum(sleeps) <= 71.0, sleeps
+        assert [c[1] for c in calls[:3]] == ["key#1"] * 3            # the 3 models on the resting key: all 429
+        assert calls[-1][0] == "model-lite" and calls[-1][2] >= quota_back[0]
+        # the same with the plain endpoint's 120 s: 15 s of rest fit, 110 s do not (< 30 s left after the wait)
+        res, _ = run(15.0, gemini.BUDGET)
+        assert res == ("model-lite", ok) and len(pulses) == 4
+        res, wall = run(110.0, gemini.BUDGET)
+        assert res is None and pulses == [] and sleeps == [] and wall < 2.0 and len(calls) == 3
+        # 2. the quota never comes back: the queue gives up at the 600 s ceiling (no more than 570 s of waiting) -> None
+        res, wall = run(70.0, gemini.QUEUE_MAX_WAIT, quota_after=10_000.0)
+        assert res is None and 0 < sum(sleeps) <= gemini.QUEUE_MAX_WAIT - gemini.QUEUE_MIN_LEFT, sum(sleeps)
+        assert sum(sleeps) > 400 and wall < 5.0                     # it did wait patiently (in fake time)
+        # the client went away (tab closed / reloaded): the wait ends at the first pulse
+        gone[0] = True
+        res, _ = run(70.0, gemini.QUEUE_MAX_WAIT)
+        assert res is None and pulses == [] and sleeps == []
+    finally:
+        gone[0] = False
+        (gemini.KEYS, gemini.MODELS, gemini._transport, gemini.asyncio.sleep, gemini._clock, cd, gemini._rr_idx) = saved
+        gemini._cooldown_until.clear()
+        gemini._cooldown_until.update(cd)
+
+
+def test_queue_status_reaches_the_page():
+    """The SSE «queued» event: emitted by /api/lawyer/analyze-stream, shown by app.js as a live counter in 3 languages,
+    styled in app.css only (strict CSP: no inline style / script)."""
+    web = os.path.join(os.path.dirname(_paths.BACKEND), "web")
+    src = lambda *p: open(os.path.join(*p), encoding="utf-8").read()                # noqa: E731
+    app_py, js, i18n = src(_paths.BACKEND, "app.py"), src(web, "app.js"), src(web, "i18n.js")
+    html, css = src(web, "index.html"), src(web, "app.css")
+    assert 'emit(stage, {"stage": stage, "elapsed": elapsed_sec, "wait": wait_sec})' in app_py
+    assert "on_progress=progress" in app_py and "gone=client_gone.is_set, patient=True" in app_py
+    assert "client_gone.set()" in app_py
+    assert "event === 'queued'" in js and "t('prog.queued'" in js and "setQueued" in js and "mmss(" in js
+    line = next(ln for ln in i18n.splitlines() if "'prog.queued'" in ln)
+    assert all(f"{lang}: '" in line for lang in ("kk", "ru", "en")) and line.count("{t}") == 3
+    assert "прошло {t}" in line and "{t} өтті" in line and "{t} elapsed" in line
+    nginx = src(os.path.dirname(_paths.BACKEND), "deploy", "nginx", "khalen-app.conf")
+    stream = nginx.split("location = /api/lawyer/analyze-stream")[1].split("}")[0]
+    assert "proxy_read_timeout 300s;" in stream and "proxy_send_timeout 300s;" in stream
+    assert 'id="prog-queue"' in html and 'role="status"' in html and ".prog-queue" in css
+    assert "<script>" not in html and " style=" not in html.split('id="law-progress"')[1].split("</article>")[0]

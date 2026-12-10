@@ -1707,10 +1707,12 @@ function renderProgress() {
 }
 function tickClock() {
   for (const li of $$('#progress-list li.run')) $('.prog-time', li).textContent = t('prog.wait', { n: stepSecs(li.dataset.since) });
+  tickQueue();
 }
 function setStep(step, status) {                     // called ONLY for a real `step` event (or the local start)
   const li = $(`#progress-list li[data-step="${step}"]`);
   if (!li) return;
+  if (queuedSince && step !== 'sanitize') queuedSince = 0;   // a real stage moved on: the queue is over
   li.className = ({ running: 'run', done: 'done', skipped: 'skip' })[status] || '';
   if (status === 'running') li.dataset.since = String(Date.now());
   const time = $('.prog-time', li);
@@ -1718,16 +1720,39 @@ function setStep(step, status) {                     // called ONLY for a real `
   else if (status === 'done') time.textContent = li.dataset.since ? t('prog.took', { n: stepSecs(li.dataset.since) }) : '';
   tickClock();
 }
+/* Peak load (SSE `queued`, a packet every 5 s): every AI key rests after a 429 (or Google is overloaded) and the
+   server waits patiently for a free channel, up to 10 min — an honest «in the queue» line with a live mm:ss clock of
+   the whole run (ticks every second, also between the packets); no stage is faked, the line goes away with the next
+   real stage event. */
+let queuedSince = 0;
+let runStartedAt = 0;
+const mmss = (ms) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+function tickQueue() {
+  const p = $('#prog-queue');
+  if (!queuedSince) { p.hidden = true; p.textContent = ''; return; }
+  p.textContent = t('prog.queued', { t: mmss(Date.now() - (runStartedAt || queuedSince)) });
+  p.hidden = false;
+}
+function setQueued(data) {
+  if (!data || data.stage !== 'queued') return;
+  if (!queuedSince) queuedSince = Date.now();
+  tickQueue();
+}
 function stopProgress() {
   clearInterval(waitClock);
   waitClock = null;
+  queuedSince = 0;
+  tickQueue();
   $('#law-progress').hidden = true;
 }
 
 /* Reads the SSE stream of a POST (EventSource can only GET). Returns {ok: true, event: 'result'|'error', data},
    {ok: false, status, data} for a plain JSON answer before the stream (401 / 403 / 400 / 429 / sleep 503), or null
    when the connection broke. `onStep(step, status)` is called for every `step` event as it arrives. */
-async function streamAnalysis(payload, onStep) {
+async function streamAnalysis(payload, onStep, onQueued = () => {}) {
   let res;
   try {
     res = await fetch('/api/lawyer/analyze-stream', {
@@ -1764,6 +1789,7 @@ async function streamAnalysis(payload, onStep) {
         let data;
         try { data = JSON.parse(lines.join('\n')); } catch (_) { continue; }
         if (event === 'step') onStep(data.step, data.status);
+        else if (event === 'queued') onQueued(data);
         else if (event === 'result' || event === 'error') {
           reader.cancel().catch(() => {});
           return { ok: true, event, data };
@@ -1784,10 +1810,11 @@ async function runAnalysis(payload, d) {
   $('#law-wizard').hidden = true;
   $('#law-result').hidden = true;
   renderProgress();
+  runStartedAt = Date.now();                         // the mm:ss clock of the queue line counts from here
   setStep('sanitize', 'running');                    // the local pass is done; the server reports its own one
   waitClock = setInterval(tickClock, 1000);          // the visible seconds counter only
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  const out = await streamAnalysis(payload, setStep);
+  const out = await streamAnalysis(payload, setStep, setQueued);
   stopProgress();
   updateAnalyzeButton();
   if (out && out.ok && out.event === 'error') {

@@ -1565,7 +1565,12 @@ async def _no_event(_event: str, _data: dict) -> None:
     pass
 
 
-async def _analyze_run(prep: dict, user: sqlite3.Row, lang: str, emit=_no_event) -> tuple[int, dict]:
+def _never_gone() -> bool:
+    return False
+
+
+async def _analyze_run(prep: dict, user: sqlite3.Row, lang: str, emit=_no_event, gone=_never_gone,
+                       patient: bool = False) -> tuple[int, dict]:
     """The AI run itself -> (200, answer) | (503, {"message": ...}). `emit(event, data)` is awaited at the REAL
     moments of the run (SSE progress): sanitize done -> extract running/done -> qualify running/done ->
     verify running/done.
@@ -1574,6 +1579,11 @@ async def _analyze_run(prep: dict, user: sqlite3.Row, lang: str, emit=_no_event)
 
     async def step(name: str, status: str) -> None:
         await emit("step", {"step": name, "status": status})
+
+    async def progress(stage: str, elapsed_sec: int = 0, wait_sec: int = 0) -> None:
+        # the patient queue (every Gemini key rests after a 429, or Google is overloaded): a packet every 5 s —
+        # the stage name and seconds only, never a text
+        await emit(stage, {"stage": stage, "elapsed": elapsed_sec, "wait": wait_sec})
 
     # second line of defence (the switch may have been turned on while the request waited): no SMAS generation
     # for an ordinary user, whatever reached this point — nothing charged, nothing stored, no AI call
@@ -1593,7 +1603,8 @@ async def _analyze_run(prep: dict, user: sqlite3.Row, lang: str, emit=_no_event)
 
     res = await gemini.analyze(application, response, {
         "authority": authority, "target_type": target, "scenario": prep["scenario"],
-        "appeal_date": prep["appeal_date"], "response_date": prep["response_date"]}, lang, on_step=step) \
+        "appeal_date": prep["appeal_date"], "response_date": prep["response_date"]}, lang, on_step=step,
+        on_progress=progress, should_stop=gone, max_wait=gemini.QUEUE_MAX_WAIT if patient else None) \
         if gemini.enabled() else None
     if res is None:
         # no AI answer: an honest «the model is unavailable» — no substitute text, no archive record, no charge
@@ -1634,6 +1645,9 @@ def _sse(event: str, data: dict) -> str:
 @app.post("/api/lawyer/analyze-stream")
 async def lawyer_analyze_stream(body: AnalyzeIn, user: sqlite3.Row = Depends(lawyer_user)):
     """The same analysis as POST /api/lawyer/analyze, with REAL progress as Server-Sent Events (text/event-stream):
+    `queued` {"stage": "queued", "elapsed": <s>, "wait": <s>} — every 5 s while the run waits patiently for a free
+    Gemini key (every key rests after a 429) or for Google's overload to pass; the ceiling is gemini.QUEUE_MAX_WAIT
+    (600 s) and the wait ends as soon as the client goes away (the tab closed / reloaded);
     `step` {"step": sanitize|extract|qualify|verify, "status": running|done} — sent when the stage actually
     starts / ends on the server (sanitize: the server's Zero-PII pass; extract: the context and the scenario of
     the dispute; qualify: the single deterministic Gemini pass; verify: adilet.zan.kz links, Criminal Code
@@ -1651,7 +1665,7 @@ async def lawyer_analyze_stream(body: AnalyzeIn, user: sqlite3.Row = Depends(law
     async def worker() -> None:
         LANG.set(lang)
         try:
-            status, payload = await _analyze_run(prep, user, lang, emit)
+            status, payload = await _analyze_run(prep, user, lang, emit, gone=client_gone.is_set, patient=True)
             if status == 403:
                 await emit("error", {"code": payload["code"], "message": payload["message"]})
             elif status == 503:
@@ -1664,20 +1678,25 @@ async def lawyer_analyze_stream(body: AnalyzeIn, user: sqlite3.Row = Depends(law
         finally:
             await queue.put(None)
 
+    client_gone = asyncio.Event()      # the browser closed / reloaded the tab: a queue wait ends at its next pulse
+
     async def events():
         task = asyncio.create_task(worker())
         _SSE_TASKS.add(task)
         task.add_done_callback(_SSE_TASKS.discard)
-        yield ": khalen-k analyzer\n\n"
-        while True:
-            try:
-                item = await asyncio.wait_for(queue.get(), SSE_HEARTBEAT)
-            except asyncio.TimeoutError:
-                yield ": ping\n\n"
-                continue
-            if item is None:
-                break
-            yield item
+        try:
+            yield ": khalen-k analyzer\n\n"
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), SSE_HEARTBEAT)
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+                    continue
+                if item is None:
+                    break
+                yield item
+        finally:
+            client_gone.set()          # normal end or a disconnect (the generator is cancelled / closed)
 
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
