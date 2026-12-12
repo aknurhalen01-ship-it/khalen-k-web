@@ -85,7 +85,7 @@ NOREPLY = {
 }
 
 
-APPEAL_URL = "https://t.me/khalen_k"
+APPEAL_URL = "https://t.me/khalen_kk"
 
 
 def _noreply(*langs: str) -> str:

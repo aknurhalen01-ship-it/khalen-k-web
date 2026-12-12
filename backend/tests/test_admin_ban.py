@@ -213,7 +213,7 @@ for lang, word in (("ru", "khalen заблокировал ваш аккаунт
     st, data, tok = login("bob", PW, lang)
     check(f"sign-in ({lang}): the right password -> 403 account_banned with the reason and the date, no cookie",
           st == 403 and data.get("code") == "account_banned" and word in data["detail"]
-          and "Спам в ленте" in data["detail"] and date in data["detail"] and "t.me/khalen_k" in data["detail"]
+          and "Спам в ленте" in data["detail"] and date in data["detail"] and "t.me/khalen_kk" in data["detail"]
           and tok is None, (st, data))
 
 # ================================================================ 4. Google
@@ -282,7 +282,7 @@ check("ban_email: exactly one letter to the address that asked", len(ban_mails) 
 check("ban_email: plain text only — no HTML, no List-Unsubscribe", "html" not in m and "headers" not in m, list(m))
 check("ban_email: the anonymised reason and the appeal link in RU / KZ / EN, no reset link",
       "Спам в ленте" in body and "[EMAIL_СКРЫТО]" in body and "900101300123" not in body
-      and body.count("https://t.me/khalen_k") == 3 and "khalen заблокировал ваш аккаунт на khalen-k.com." in body
+      and body.count("https://t.me/khalen_kk") == 3 and "khalen заблокировал ваш аккаунт на khalen-k.com." in body
       and "khalen сіздің khalen-k.com аккаунтыңызды бұғаттады." in body and "администратор" not in body
       and "khalen blocked your account on khalen-k.com." in body and "#reset=" not in body, body)
 check("ban_email: the no-reply footer", mailer._noreply() in body)
@@ -301,7 +301,7 @@ for lang, word in (("ru", "khalen заблокировал ваш аккаунт
                    ("en", "khalen blocked your account")):
     text = bot(424242, "/reset", lang)
     check(f"recovery: the bot /reset ({lang}) sends the reason and the appeal contact, no link",
-          word in text and "Оскорбления &lt;в чате&gt;" in text and "https://t.me/khalen_k" in text
+          word in text and "Оскорбления &lt;в чате&gt;" in text and "https://t.me/khalen_kk" in text
           and "#reset=" not in text, text)
 text = bot(777000, "/reset")
 check("recovery: a chat with no account gets no reason", "Оскорбления" not in text and "Спам" not in text, text)

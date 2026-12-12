@@ -88,11 +88,11 @@ RESET_NONE = {
 }
 RESET_BANNED = {
     "kk": "⛔ khalen сіздің аккаунтыңызды бұғаттады (Khalen K, осы чатқа байланыстырылған). Себебі: {reason}\n"
-          "Құпиясөзді қалпына келтіру қолжетімсіз. Бұғаттауға шағымдану: https://t.me/khalen_k",
+          "Құпиясөзді қалпына келтіру қолжетімсіз. Бұғаттауға шағымдану: https://t.me/khalen_kk",
     "ru": "⛔ khalen заблокировал ваш аккаунт (Khalen K, привязан к этому чату). Причина: {reason}\n"
-          "Восстановление пароля недоступно. Обжаловать блокировку: https://t.me/khalen_k",
+          "Восстановление пароля недоступно. Обжаловать блокировку: https://t.me/khalen_kk",
     "en": "⛔ khalen blocked your account (Khalen K, linked to this chat). Reason: {reason}\n"
-          "Password recovery is not available. To appeal the block: https://t.me/khalen_k",
+          "Password recovery is not available. To appeal the block: https://t.me/khalen_kk",
 }
 RESET_OLD = {
     "kk": "⚠️ Бұл қалпына келтіру сілтемесі ескірген. Сайттан немесе /reset командасымен жаңасын сұраңыз.",

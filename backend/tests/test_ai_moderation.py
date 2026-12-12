@@ -244,7 +244,7 @@ for lang, word in (("ru", "История не опубликована"), ("kk"
     st, d = call("POST", "/api/victories", story(f"Скидки и доставка {lang}"), T2, headers=[("x-lang", lang)])
     check(f"spam ({lang}): story -> 422 content_rejected, the appeal and the human review mentioned",
           st == 422 and d["code"] == "content_rejected" and d["category"] == "advertising" and word in d["detail"]
-          and "t.me/khalen_k" in d["detail"], (st, d))
+          and "t.me/khalen_kk" in d["detail"], (st, d))
 check("spam: nothing stored", one("SELECT COUNT(*) FROM victories WHERE user_id = ?", U2)[0] == 0)
 a = alerts()[-1]
 check("spam: an alert (module, account, source ai, category, anonymised reason / fragment)",
