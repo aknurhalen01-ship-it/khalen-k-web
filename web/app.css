@@ -4,7 +4,7 @@
   --warn-bg:#fef3c7; --warn-fg:#78350f; --warn-line:#f59e0b;
   --before-bg:#fef2f2; --before-line:#fca5a5; --after-bg:#f0fdf4; --after-line:#86efac;
   --info-bg:#eef2ff; --info-fg:#3730a3;
-  --link:#3730a3;
+  --link:#3730a3; --link-hover:#1e1b80; --alert-link:#991b1b;
   --radius:14px; --nav-h:64px;
 }
 @media (prefers-color-scheme: dark) {
@@ -14,7 +14,7 @@
     --warn-bg:#3a2e0b; --warn-fg:#fde68a; --warn-line:#b45309;
     --before-bg:#2a1416; --before-line:#7f1d1d; --after-bg:#0f2417; --after-line:#166534;
     --info-bg:#1e1b4b; --info-fg:#c7d2fe;
-    --link:#93c5fd;
+    --link:#93b4ff; --link-hover:#bfd5ff; --alert-link:#ffd6d6;
   }
 }
 * { box-sizing:border-box; margin:0; padding:0; }
@@ -208,7 +208,7 @@ input:focus, textarea:focus, select:focus { outline:2px solid var(--accent); out
 /* ---------- consent, preview, documents ---------- */
 .consent { display:flex; gap:10px; align-items:flex-start; margin:18px 0 0; color:var(--fg); font-size:14px; line-height:1.45; cursor:pointer; }
 .consent input { width:18px; height:18px; flex:none; margin-top:2px; accent-color:var(--accent); padding:0; }
-.consent a, .note a, .legal-links a, .doc a { color:var(--accent); }
+.consent a, .note a, .legal-links a, .doc a { color:var(--link); }
 .note.pii .consent { margin-top:10px; color:inherit; }
 .note.pii .btn { margin-top:10px; }
 .preview { margin-top:18px; border:1px solid var(--line); border-radius:12px; background:var(--field); }
@@ -948,3 +948,14 @@ dialog.accounts-dlg { width:min(820px, calc(100vw - 16px)); }
 .sos-card p.muted { color:var(--muted); }
 .sos-card .btn:not(.primary):not(.danger-inline), .sos-card .btn:not(.primary):not(.danger-inline):visited { color:var(--fg); }
 .sos-card .btn:not(.primary):not(.danger-inline):hover { border-color:var(--sos-cat); }
+
+/* Every text link without its own class: the theme colour, never the browser's #0000EE / :visited purple.
+   :where() keeps the specificity at zero, so .btn, .tabs a, .foot-legal a and the like still win. */
+:where(a), :where(a):visited { color:var(--link); text-underline-offset:2px; }
+:where(a):hover, :where(a):focus-visible { color:var(--link-hover); }
+/* links inside red error / rejection boxes (error messages .msg, a rejected SOS alert): light pink on the dark-red
+   background, dark red on the light one. Not every role="alert": the consent gate and notice cards keep the link colour */
+.msg:not(.ok) a, .msg:not(.ok) a:visited, .mod-status.rejected a, .mod-status.rejected a:visited {
+  color:var(--alert-link); text-decoration:underline; text-decoration-thickness:1px; font-weight:600; }
+.msg:not(.ok) a:hover, .msg:not(.ok) a:focus-visible, .mod-status.rejected a:hover, .mod-status.rejected a:focus-visible {
+  color:var(--alert-link); text-decoration-thickness:2px; }
