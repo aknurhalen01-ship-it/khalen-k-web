@@ -79,6 +79,7 @@ function moduleRefused(status, data) {
   if (data.code === 'victories_submit_disabled') { victOff = true; applyModules(); }
 }
 /* «/» opens the hub (Главная) in the modern look and the analyser in the classic one (STARYI_DIZAINE). */
+const PAGE_TITLE = document.title;   // the server's title of this address (SEO pages have their own)
 const modernUi = () => document.documentElement.dataset.ui !== 'classic';
 const defaultView = () => (modernUi() ? 'home' : 'lawyer');
 const currentView = () => {
@@ -699,6 +700,7 @@ function showView(v) {
   setNavOpen(false);
   applySleep();                                    // during sleep mode only SOS / account stay open
   if (v === 'home') loadHub();
+  document.title = v === 'home' ? t('hub.docTitle') : PAGE_TITLE;
   if (v === 'feed') loadFeed();
   if (v === 'sos') { showSos(); return; }        // keeps / restores its own scroll position
   if (v === 'arnur') loadArnur();
@@ -722,12 +724,7 @@ async function loadHub() {
   $('#hub-n-sos').textContent = list(act) ? hubCount(list(act).length, SOS_PAGE) : '—';
   $('#hub-n-saved').textContent = list(rep) ? hubCount(list(rep).length, SOS_PAGE) : '—';
   $('#hub-n-wins').textContent = list(vic) ? hubCount(list(vic).length, 100) : '—';
-  const posts = list(arn);
-  if (posts && posts.length) {
-    const p = [...posts].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
-    const title = p.title.length > 70 ? p.title.slice(0, 70) + '…' : p.title;
-    $('#hub-arnur').replaceChildren(h('a', { href: `/arnur/${p.id}`, 'data-route': `arnur-post-${p.id}` }, title));
-  } else $('#hub-arnur').textContent = '—';
+  $('#hub-arnur').textContent = list(arn) ? fmtNum(list(arn).length) : '—';
 }
 
 /* ---- the menu (look «modern»): ☰ in the header — on a wide screen full menu <-> strip of icons (remembered),
@@ -1049,7 +1046,8 @@ function spamRow(x) {
       h('span', { class: 'acc-status' }, t('mod.cat.' + x.category))),
     h('div', { class: 'acc-meta muted small' }, `${fmtDateTime(x.created_at)} · ${t(SPAM_SOURCE[x.source] || 'spam.srcAi')}`),
     x.reason ? h('p', { class: 'acc-reason' }, t('spam.reason', { r: x.reason })) : null,
-    x.snippet ? h('blockquote', { class: 'spam-snippet' }, x.snippet) : null,
+    x.snippet ? h('blockquote', { class: 'spam-snippet', title: x.snippet.length > 180 ? x.snippet : null },
+      x.snippet.length > 180 ? x.snippet.slice(0, 180).trimEnd() + '…' : x.snippet) : null,
     x.is_read ? null : h('div', { class: 'acc-actions' },
       h('button', { class: 'btn small ghost', type: 'button', onclick: () => spamRead([x.id]) }, t('spam.markRead'))));
 }
@@ -3358,6 +3356,7 @@ function setLanguage(lang) {
   renderUiControls();
   renderNavRail();
   hubAt = 0;
+  if (!$('#view-home').hidden) document.title = t('hub.docTitle');
   if (!$('#view-home').hidden) loadHub();
   // everything rendered from JS is drawn again in the new language
   setAuthMode(authMode);

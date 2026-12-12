@@ -371,6 +371,12 @@ _lines = [ln for ln in i18n.splitlines() if any(ln.startswith(f"  '{k}': {{") fo
 check("plain language (v86): the user-facing strings carry no jargon (Zero-PII, HMAC, SHA-256, «детерминированный», ПДн)",
       len(_lines) == len(_plain) and not any(w in ln for ln in _lines
                                                 for w in ("Zero-PII", "Zero-Server", "HMAC", "SHA-256", "етерминир", "ПДн", "хеш")))
+check("v87: hub 2 x 2 + full-width apps / support, Arnur counter is a number, ME tables follow their block width",
+      ".hub-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); align-items:stretch; }" in css
+      and ".hc-apps, .hc-heart { grid-column:1 / -1; }" in css and 'class="hub-card hc-appk span-2"' not in html
+      and "$('#hub-arnur').textContent = list(arn) ? fmtNum(list(arn).length) : '—';" in web
+      and "#view-me article.card { container-type:inline-size; }" in css and "@container (max-width: 760px)" in css
+      and "x.snippet.slice(0, 180)" in web and "Гражданская инициатива" not in html[html.index('id="view-home"'):html.index('id="view-lawyer"')])
 check("CSP: no inline <script> code or style= attributes added",
       not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html) and " style=" not in html)
 
