@@ -163,9 +163,9 @@ def article_link(code: str, num: str, lang: str):
 _HEADING = re.compile(r"(Глава|Раздел|Параграф|Подраздел|\d+-тарау|\d+-бөлім)\b", re.I)
 
 
-def _continuation(uid, colon: bool, budget: int = 300) -> str:
+def _continuation(uid, colon: bool, budget: int = 320) -> str:
     """A lead-in cut at «:» or a very short point (ст. 190 п. 2 УК, ст. 960 ГК): the next 2–3 sub-points of the same
-    article (up to ~300 chars), so the card reads as a finished thought: sub-points and the trailing sanction / text,
+    article (up to ~320 chars), so the card reads as a finished thought: sub-points and the trailing sanction / text,
     never the next part of the article or a chapter heading that the parser glued to its end."""
     if not db_ready():
         return ""
