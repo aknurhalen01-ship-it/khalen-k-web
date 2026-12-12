@@ -3228,11 +3228,45 @@ $('#install').addEventListener('click', async () => {
 });
 
 /* ================================================================ language */
+/* ================================================================ the look and the theme (see /ui.js)
+   «Modern» / «Classic» and light / dark — only in this browser (localStorage), switched at once without a reload. */
+function renderUiControls() {
+  if (!window.KhalenUI) return;
+  const st = window.KhalenUI.get();
+  const dark = st.theme === 'dark';
+  const tg = $('#theme-toggle');
+  tg.dataset.i18nAria = dark ? 'ui.toLight' : 'ui.toDark';
+  tg.setAttribute('aria-label', t(tg.dataset.i18nAria));
+  tg.title = t(tg.dataset.i18nAria);
+  tg.setAttribute('aria-pressed', String(dark));
+  $('#theme-ico').textContent = dark ? '☀️' : '🌙';
+  $$('[data-ui-set]').forEach((b) => {
+    const on = b.dataset.uiSet === st.ui;
+    b.classList.toggle('active', on);
+    b.setAttribute(b.getAttribute('role') === 'radio' ? 'aria-checked' : 'aria-pressed', String(on));
+  });
+  $$('[data-theme-set]').forEach((b) => {
+    const on = b.dataset.themeSet === st.theme;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+}
+document.addEventListener('click', (e) => {
+  if (!window.KhalenUI) return;
+  const look = e.target.closest('[data-ui-set]'), theme = e.target.closest('[data-theme-set]');
+  if (e.target.closest('#theme-toggle')) window.KhalenUI.setTheme(window.KhalenUI.get().theme === 'dark' ? 'light' : 'dark');
+  else if (look) window.KhalenUI.setMode(look.dataset.uiSet);
+  else if (theme) window.KhalenUI.setTheme(theme.dataset.themeSet);
+  else return;
+  renderUiControls();
+});
+
 function setLanguage(lang) {
   if (!LANGS.includes(lang) || lang === LANG) return;
   LANG = lang;
   try { localStorage.setItem('khalen_lang', lang); } catch (_) { /* private mode */ }
   applyI18n();
+  renderUiControls();
   // everything rendered from JS is drawn again in the new language
   setAuthMode(authMode);
   renderUser();
@@ -3915,6 +3949,7 @@ setInterval(async () => {
 
 /* ================================================================ init */
 applyI18n();
+renderUiControls();
 setAuthMode('login');
 handleOAuthResult();
 handleSosResult();

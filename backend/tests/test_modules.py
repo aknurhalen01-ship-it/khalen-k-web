@@ -328,6 +328,24 @@ check("page: no «24/7» wording while SOS is under revision (static text neutra
 check("i18n: wip / sos / share / switches in KZ / RU / EN",
       all(f"'{k}': {{ kk: " in i18n for k in ("wip.badge", "sos.paused", "share.closed", "sosMode.title", "victMode.title",
                                               "eco.sos.short")))
+uijs = open(os.path.join(_paths.WEB, "ui.js"), encoding="utf-8").read()
+css = open(os.path.join(_paths.WEB, "app.css"), encoding="utf-8").read()
+sw = open(os.path.join(_paths.WEB, "sw.js"), encoding="utf-8").read()
+head = html[:html.index("</head>")]
+check("look / theme (v82): /ui.js runs in <head> before the stylesheet, from a file (CSP), cached by the service worker",
+      re.search(r'<script src="/ui\.js\?v=\d+"></script>', head) is not None
+      and head.index('src="/ui.js') < head.index('rel="stylesheet"') and "/ui.js?v=" in sw)
+check("look / theme: kept in localStorage only (no fetch / cookie), modern + light by default, classic + dark",
+      "localStorage" in uijs and "fetch(" not in uijs and "cookie" not in uijs.lower() and "XMLHttpRequest" not in uijs
+      and "'khalen_ui_mode'" in uijs and "'khalen_theme_' + ui" in uijs and "ui === 'classic' ? 'dark' : 'light'" in uijs)
+check("look / theme: switches in the header, the profile and the footer; CSS by html[data-ui] / [data-theme]",
+      'id="theme-toggle"' in html and 'id="ui-settings"' in html and 'class="ui-mini"' in html
+      and html.count('data-ui-set="modern"') == 2 and html.count('data-ui-set="classic"') == 2
+      and 'data-theme-set="light"' in html and 'data-theme-set="dark"' in html
+      and 'html[data-ui="modern"] {' in css and 'html[data-ui="modern"][data-theme="dark"] {' in css
+      and 'html[data-theme="dark"] {' in css and ":root:not([data-theme])" in css
+      and all(f"'{k}': {{ kk: " in i18n for k in ("ui.title", "ui.modern", "ui.classic", "ui.light", "ui.dark",
+                                                  "ui.toDark", "ui.toLight", "ui.local", "ui.short")))
 check("CSP: no inline <script> code or style= attributes added",
       not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html) and " style=" not in html)
 

@@ -8,7 +8,7 @@
   --radius:14px; --nav-h:64px;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     --bg:#0b0d12; --fg:#e8eaf0; --muted:#8f96a8; --card:#141821; --line:#252a38; --field:#0f1219;
     --accent:#6366f1; --ok:#22c55e; --err:#f87171;
     --warn-bg:#3a2e0b; --warn-fg:#fde68a; --warn-line:#b45309;
@@ -17,6 +17,14 @@
     --link:#93b4ff; --link-hover:#bfd5ff; --alert-link:#ffd6d6;
   }
 }
+html[data-theme="dark"] {
+    --bg:#0b0d12; --fg:#e8eaf0; --muted:#8f96a8; --card:#141821; --line:#252a38; --field:#0f1219;
+    --accent:#6366f1; --ok:#22c55e; --err:#f87171;
+    --warn-bg:#3a2e0b; --warn-fg:#fde68a; --warn-line:#b45309;
+    --before-bg:#2a1416; --before-line:#7f1d1d; --after-bg:#0f2417; --after-line:#166534;
+    --info-bg:#1e1b4b; --info-fg:#c7d2fe;
+    --link:#93b4ff; --link-hover:#bfd5ff; --alert-link:#ffd6d6;
+  }
 * { box-sizing:border-box; margin:0; padding:0; }
 html { -webkit-text-size-adjust:100%; }
 body {
@@ -28,6 +36,9 @@ body {
 .muted { color:var(--muted); font-weight:400; }
 .small { font-size:13px; }
 svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+
+html[data-theme="light"] { color-scheme:light; }
+html[data-theme="dark"] { color-scheme:dark; }
 
 /* ---------- top bar / nav ---------- */
 .topbar {
@@ -837,8 +848,9 @@ dialog.support-dlg h2 { margin-bottom:8px; }
   --sup-bg:#fff7ed; --sup-line:#fdba74; --sup-glow:rgba(249,115,22,.28);
 }
 @media (prefers-color-scheme: dark) {
-  :root { --sup-fg:#fdba74; --sup-bg:#26160d; --sup-line:#9a3412; --sup-glow:rgba(251,146,60,.22); }
+  :root:not([data-theme]) { --sup-fg:#fdba74; --sup-bg:#26160d; --sup-line:#9a3412; --sup-glow:rgba(251,146,60,.22); }
 }
+html[data-theme="dark"] { --sup-fg:#fdba74; --sup-bg:#26160d; --sup-line:#9a3412; --sup-glow:rgba(251,146,60,.22); }
 .tabs a.nav-support { color:var(--sup-fg); font-weight:600; }
 .tabs a.nav-support svg { fill:var(--sup-to); stroke:none; }
 .tabs a.nav-support:hover { color:var(--sup-fg); background:var(--sup-bg); }
@@ -927,9 +939,11 @@ dialog.accounts-dlg { width:min(820px, calc(100vw - 16px)); }
 :root { --sos-link:#3730a3; --sos-link-hover:#1e1b80; --sos-injured:#dc2626; --sos-lost:#d97706; --sos-found:#16a34a;
   --sos-adopt:#4f46e5; }
 @media (prefers-color-scheme: dark) {
-  :root { --sos-link:#93b4ff; --sos-link-hover:#c3d4ff; --sos-injured:#f87171; --sos-lost:#fbbf24; --sos-found:#4ade80;
+  :root:not([data-theme]) { --sos-link:#93b4ff; --sos-link-hover:#c3d4ff; --sos-injured:#f87171; --sos-lost:#fbbf24; --sos-found:#4ade80;
     --sos-adopt:#a5b4fc; }
 }
+html[data-theme="dark"] { --sos-link:#93b4ff; --sos-link-hover:#c3d4ff; --sos-injured:#f87171; --sos-lost:#fbbf24; --sos-found:#4ade80;
+    --sos-adopt:#a5b4fc; }
 .sos-card a:not(.btn), .sos-card a:not(.btn):visited, .sos-contact-box a:not(.btn), .sos-contact-box a:not(.btn):visited {
   color:var(--sos-link); font-weight:600; text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:3px; }
 .sos-card a:not(.btn):hover, .sos-card a:not(.btn):focus-visible,
@@ -959,3 +973,89 @@ dialog.accounts-dlg { width:min(820px, calc(100vw - 16px)); }
   color:var(--alert-link); text-decoration:underline; text-decoration-thickness:1px; font-weight:600; }
 .msg:not(.ok) a:hover, .msg:not(.ok) a:focus-visible, .mod-status.rejected a:hover, .mod-status.rejected a:focus-visible {
   color:var(--alert-link); text-decoration-thickness:2px; }
+
+/* ================================================================ the look: «modern» (warm, default) / «classic»
+   <html data-ui="modern|classic" data-theme="light|dark"> is set by /ui.js before the first paint (this browser only).
+   «classic» = the tokens above, exactly as in STARYI_DIZAINE (light / dark). «modern» redefines the tokens below:
+   a warm milky page, white cards with soft shadows, graphite text, one colour per module. Every text / background pair
+   was checked for WCAG AA (text >= 4.5:1; the bright module colours are used for icons, stripes and large text). */
+html[data-ui="modern"] {
+  --bg:#faf9f6; --bg-soft:#f5f4f0; --fg:#2b2a27; --muted:#6b675f; --card:#ffffff; --line:#e9e5dc; --field:#fdfcfa;
+  --accent:#3b5bdb; --accent-fg:#ffffff; --ok:#087f5b; --err:#c92a2a;
+  --warn-bg:#fff4e0; --warn-fg:#7a4a00; --warn-line:#f2b544;
+  --before-bg:#fff1ee; --before-line:#f4b3a8; --after-bg:#ecf8f1; --after-line:#9fdcbc;
+  --info-bg:#eef3fd; --info-fg:#2f4fc4;
+  --link:#2f4fc4; --link-hover:#22389a; --alert-link:#9c1c1c;
+  --radius:18px; --radius-btn:12px;
+  --shadow-sm:0 1px 2px rgb(60 50 30 / .05), 0 1px 1px rgb(60 50 30 / .03);
+  --shadow-md:0 6px 24px rgb(60 50 30 / .07), 0 1px 2px rgb(60 50 30 / .04);
+  /* modules: the bright colour (icons, stripes, buttons with white text) + a readable ink + a soft background */
+  --m-appk:#1c7ed6; --m-appk-ink:#1864ab; --m-appk-btn:#1971c2; --m-appk-soft:#e7f3fc;
+  --m-sos:#e8590c; --m-sos-ink:#c2410c; --m-sos-btn:#c2410c; --m-sos-soft:#fff0e6;
+  --m-wins:#0c8a5f; --m-wins-ink:#087f5b; --m-wins-btn:#087f5b; --m-wins-soft:#e6f6ef;
+  --m-arnur:#7048e8; --m-arnur-ink:#7048e8; --m-arnur-btn:#7048e8; --m-arnur-soft:#f1ecfe;
+  --m-apps:#5c677d; --m-apps-soft:#eef0f4; --m-heart:#d6336c; --m-heart-soft:#fdeef3;
+  --sos-link:#2f4fc4; --sos-link-hover:#22389a; --sos-injured:#c92a2a; --sos-lost:#a85400; --sos-found:#087f5b;
+  --sos-adopt:#7048e8;
+}
+html[data-ui="modern"][data-theme="dark"] {
+  --bg:#1b1a17; --bg-soft:#211f1b; --fg:#ece8df; --muted:#a8a196; --card:#262420; --line:#38352e; --field:#1f1d1a;
+  --accent:#8ca6f8; --accent-fg:#1b1a17; --ok:#69db7c; --err:#ff8787;
+  --warn-bg:#3a2d12; --warn-fg:#ffd8a8; --warn-line:#a8650a;
+  --before-bg:#3a1f1c; --before-line:#7a2e26; --after-bg:#17302a; --after-line:#2b6b55;
+  --info-bg:#22283a; --info-fg:#bac8ff;
+  --link:#9ec5fe; --link-hover:#cfe0ff; --alert-link:#ffd6d6;
+  --shadow-sm:none; --shadow-md:0 8px 28px rgb(0 0 0 / .35);
+  --m-appk:#74c0fc; --m-appk-ink:#74c0fc; --m-appk-btn:#74c0fc; --m-appk-soft:#22303b;
+  --m-sos:#ffa94d; --m-sos-ink:#ffa94d; --m-sos-btn:#ffa94d; --m-sos-soft:#3a2a1a;
+  --m-wins:#63e6be; --m-wins-ink:#63e6be; --m-wins-btn:#63e6be; --m-wins-soft:#1b3530;
+  --m-arnur:#b197fc; --m-arnur-ink:#b197fc; --m-arnur-btn:#b197fc; --m-arnur-soft:#2d2640;
+  --m-apps:#adb5bd; --m-apps-soft:#2c2b29; --m-heart:#f783ac; --m-heart-soft:#3a2129;
+  --sos-link:#9ec5fe; --sos-link-hover:#cfe0ff; --sos-injured:#ff8787; --sos-lost:#ffa94d; --sos-found:#63e6be;
+  --sos-adopt:#b197fc;
+  --sup-fg:#ffc078; --sup-bg:#33241a; --sup-line:#8a4b1c;
+}
+html[data-ui="modern"] body { line-height:1.6; }
+html[data-ui="modern"] .card, html[data-ui="modern"] .vcard { border-color:var(--line); box-shadow:var(--shadow-sm); }
+html[data-ui="modern"] .btn { border-radius:var(--radius-btn); }
+html[data-ui="modern"] .topbar { background:color-mix(in srgb, var(--bg) 92%, transparent); }
+
+/* ---- the theme switch in the header (everyone) */
+.theme-toggle { flex:none; display:inline-flex; align-items:center; justify-content:center; width:36px; height:36px;
+  border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--fg); font-size:17px; line-height:1;
+  cursor:pointer; }
+.theme-toggle:hover { border-color:var(--muted); }
+.theme-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.topbar .theme-toggle + .lang-switch { margin-left:0; }
+/* the header keeps one line: a bit less room between the parts where seven tabs + the switches meet */
+@media (min-width: 721px) and (max-width: 1440px) { .topbar { gap:10px; } .tabs a { padding:8px 8px; } }
+@media (min-width: 721px) and (max-width: 1180px) { .tabs a svg { display:none; } .tabs a { padding:8px 7px; font-size:14px; } }
+@media (min-width: 721px) and (max-width: 900px) { .tabs a { padding:8px 5px; font-size:13px; } .theme-toggle { width:32px; height:32px; font-size:15px; } }
+@media (max-width: 720px) { .theme-toggle { width:34px; height:34px; font-size:16px; } }
+
+/* ---- «Look» in the profile: two preview cards + the theme of the chosen look */
+.ui-settings { margin-top:20px; padding-top:16px; border-top:1px solid var(--line); }
+.ui-settings h3 { margin-top:0; }
+.ui-modes { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin:6px 0 12px; }
+.ui-mode { display:flex; gap:12px; align-items:center; padding:12px; border-radius:12px; border:1px solid var(--line);
+  background:var(--field); color:var(--fg); font:inherit; text-align:left; cursor:pointer; }
+.ui-mode:hover { border-color:var(--muted); }
+.ui-mode.active { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); background:var(--card); }
+.ui-mode:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.ui-mode-text { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.ui-mode-text small { color:var(--muted); font-size:12.5px; line-height:1.35; }
+.ui-swatch { flex:none; display:grid; grid-template-columns:1fr 1fr; gap:3px; width:46px; height:46px; padding:5px;
+  border-radius:10px; border:1px solid rgb(0 0 0 / .08); }
+.ui-swatch i { border-radius:4px; }
+.ui-swatch-modern { background:#faf9f6; }
+.ui-swatch-modern i:nth-child(1) { background:#1c7ed6; } .ui-swatch-modern i:nth-child(2) { background:#e8590c; }
+.ui-swatch-modern i:nth-child(3) { background:#0c8a5f; } .ui-swatch-modern i:nth-child(4) { background:#7048e8; }
+.ui-swatch-classic { background:#0b0d12; border-color:#252a38; }
+.ui-swatch-classic i { background:#141821; box-shadow:inset 0 0 0 1px #252a38; }
+.ui-swatch-classic i:nth-child(1) { background:#4f46e5; }
+.ui-theme { max-width:340px; }
+
+/* ---- the compact look switch for everyone (guests too) at the bottom of the page / menu */
+.ui-mini { flex:1 1 100%; display:flex; justify-content:center; align-items:center; gap:4px 10px; flex-wrap:wrap; }
+.ui-mini .link-btn { margin:0; font-size:12.5px; opacity:.85; text-decoration:none; padding:2px 8px; border-radius:999px; }
+.ui-mini .link-btn.active { opacity:1; background:var(--card); box-shadow:0 0 0 1px var(--line); font-weight:600; }

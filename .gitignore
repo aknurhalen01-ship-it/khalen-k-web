@@ -93,3 +93,6 @@ web/kai/appk/version.json
 *_fix_report.md
 *_audit_report.md
 *_plan.md
+
+# local copies of earlier designs (backups/STARYI_DIZAINE …) — the git tag / branch hold the same state
+backups/
