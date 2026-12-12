@@ -231,10 +231,15 @@ MESSAGES = {
         "ru": "Этот Telegram уже привязан к другому аккаунту",
         "en": "This Telegram is already linked to another account",
     },
-    "reset_bad": {
-        "kk": "Қалпына келтіру коды қате немесе мерзімі өткен. Жаңа код сұраңыз.",
-        "ru": "Неверный или просроченный код восстановления. Запросите новый код.",
-        "en": "The recovery code is wrong or has expired. Please request a new code.",
+    "reset_link_bad": {
+        "kk": "Құпиясөзді ауыстыру сілтемесі жарамсыз немесе мерзімі өткен. Жаңа сілтеме сұраңыз.",
+        "ru": "Ссылка для смены пароля недействительна или устарела. Запросите новую ссылку.",
+        "en": "The password reset link is invalid or has expired. Please request a new link.",
+    },
+    "reset_cooldown": {
+        "kk": "Сілтеме жуырда жіберілді. Жаңасын {t} кейін сұрауға болады.",
+        "ru": "Ссылка уже отправлена недавно. Новую можно запросить через {t}.",
+        "en": "A link was sent recently. You can ask for a new one in {t}.",
     },
     "analysis_running": {
         "kk": "Алдыңғы сұрауыңыз әлі өңделуде — оның нәтижесін күтіңіз. Жаңа талдауды ағымдағысы аяқталғаннан кейін "

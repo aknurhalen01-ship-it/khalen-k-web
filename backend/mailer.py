@@ -191,13 +191,17 @@ def code_email(code: str) -> tuple[str, str]:
     return subject, text
 
 
-def reset_email(code: str) -> tuple[str, str]:
-    """6-digit code that lets the owner of a Khalen K account set a new password (valid 15 minutes)."""
-    subject = f"Восстановление пароля Khalen K: {code}"
-    text = (f"Код для восстановления пароля Khalen K: {code}\n"
-            f"Khalen K құпиясөзін қалпына келтіру коды: {code}\n"
-            f"Your Khalen K password recovery code: {code}\n\n"
-            f"Код действует 15 минут. · 15 минут ішінде жарамды. · Valid for 15 minutes.\n\n"
+def reset_email(link: str) -> tuple[str, str]:
+    """One-time link that opens the new-password form of a Khalen K account (valid 15 minutes). A service e-mail,
+    not a mailing: no List-Unsubscribe."""
+    subject = "Khalen K: смена пароля / құпиясөзді ауыстыру / password reset"
+    text = (f"Здравствуйте! Чтобы задать новый пароль Khalen K, откройте ссылку:\n"
+            f"Сәлеметсіз бе! Khalen K жаңа құпиясөзін орнату үшін сілтемені ашыңыз:\n"
+            f"Hello! To set a new Khalen K password, open the link:\n\n"
+            f"{link}\n\n"
+            f"Ссылка одноразовая и действует 15 минут.\n"
+            f"Сілтеме бір рет қолданылады және 15 минут жарамды.\n"
+            f"The link is one-time and valid for 15 minutes.\n\n"
             f"Сервер не хранит ваш e-mail — только его необратимый хеш.\n"
             f"Сервер e-mail-ыңызды сақтамайды — тек оның қайтымсыз хешін.\n"
             f"The server does not store your e-mail — only its irreversible hash.\n\n"

@@ -1,14 +1,22 @@
-"""Password recovery by the CONFIRMED e-mail / Telegram (Zero-PII). Real ASGI app, throw-away DB, Resend + Telegram
-mocked: python test_password_reset.py
+"""Password recovery v2 by the CONFIRMED e-mail / Telegram: a one-time 15-minute LINK and a 15-minute resend cooldown
+(Zero-PII). Real ASGI app, throw-away DB, Resend + Telegram mocked: python test_password_reset.py
 
- 1. e-mail: code -> new password -> the old password fails, the old session ends, the new password signs in
- 2. Telegram: /start reset_<token> -> the code in the chat (user's language) -> new password
- 3. brute force: the 5th wrong code burns it; a code expires after 15 minutes; a code works only once
- 4. the administrator «khalen» can never be reset; an unknown e-mail gets the same answer as a known one
- + account integrity: until the RIGHT code the users row is not touched — the old password and the old
-   session keep working through requests, wrong codes and an expired / burnt code"""
+ 1. e-mail: link #reset=<token> -> /check does not consume it -> /confirm -> the old password fails, the old session
+    ends, the new password signs in; the same link never works twice
+ 2. Telegram: /start reset and /reset -> the link in the chat (user's language, no preview) -> new password
+ 3. cooldown: a repeat within 15 minutes -> 429 reset_cooldown + retry_after + Retry-After, the SAME for an unknown
+    address; free again after 15 minutes; in the bot too; one cooldown per account for both channels
+ 4. link lifetime: invalid after 15 minutes; a forged / empty token -> the same 400 reset_link_bad
+ 5. the administrator «khalen» and Google-only accounts: the same answer as an unknown address, no link anywhere
+ 6. account integrity: until /confirm the users row is not touched — the old password and session keep working
+ 7. Zero-PII: no address / chat id / token in clear in the DB, no address / token in the server output
+ 8. a weak new password -> 400, the link stays valid
+ 9. the session JWT still carries only sub / iat / exp / ep"""
 import _paths  # noqa: F401,E402  (backend/ on sys.path, UTF-8 output)
 import asyncio
+import base64
+import contextlib
+import io
 import json
 import os
 import re
@@ -43,6 +51,7 @@ def transport(request):
 mailer._transport = httpx.MockTransport(transport)
 mailer.RESEND_API_KEY = "re_test"
 HOOK = [("x-telegram-bot-api-secret-token", "hook-secret")]
+OUT = io.StringIO()                     # everything the server prints (Zero-Log check, scenario 7)
 
 
 def check(name, ok, extra=""):
@@ -76,12 +85,18 @@ async def _call(method, path, body=None, cookie=None, headers=()):
         elif msg["type"] == "http.response.body":
             out["body"] += msg.get("body", b"")
 
-    await app.app(sc, receive, send)
+    with contextlib.redirect_stdout(OUT):
+        await app.app(sc, receive, send)
     return out
+
+
+LAST_HEADERS = {}
 
 
 def call(method, path, body=None, cookie=None, headers=()):
     out = asyncio.run(_call(method, path, body, cookie, headers))
+    LAST_HEADERS.clear()
+    LAST_HEADERS.update(dict(out["headers"]))
     try:
         data = json.loads(out["body"]) if out["body"] else None
     except ValueError:
@@ -91,16 +106,22 @@ def call(method, path, body=None, cookie=None, headers=()):
     return out["status"], data, tok
 
 
-def bot_start(chat, text, lang="ru"):
+def bot(chat, text, lang="ru"):
+    """The bot's answer to a message in a private chat: (text, the sendMessage payload)."""
     TG.clear()
     call("POST", "/api/telegram/webhook", {"update_id": 1, "message": {
         "message_id": 1, "date": 0, "text": text, "chat": {"id": chat, "type": "private"},
         "from": {"id": chat, "language_code": lang}}}, headers=HOOK)
-    return next((p.get("text", "") for m, p in reversed(TG) if m == "sendMessage"), "")
+    p = next((p for m, p in reversed(TG) if m == "sendMessage"), {})
+    return p.get("text", ""), p
 
 
-def mail_code():
-    return re.search(r"Khalen K: (\d{6})", MAILS[-1]["text"]).group(1)
+LINK_RE = re.compile(r"https://khalen-k\.com/#reset=([A-Za-z0-9_-]{32,64})")
+
+
+def mail_token():
+    m = LINK_RE.search(MAILS[-1]["text"])
+    return m.group(1) if m else ""
 
 
 def make_user(name, password, channel=None, value=None, admin=False):
@@ -117,8 +138,7 @@ def make_user(name, password, channel=None, value=None, admin=False):
 
 def user_row(uid):
     with app.db() as c:
-        return dict(c.execute("SELECT password_hash, session_epoch, contact_verified, verified_hash FROM users WHERE id = ?",
-                              (uid,)).fetchone())
+        return dict(c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone())
 
 
 def login(name, password):
@@ -130,40 +150,66 @@ def me_ok(tok):
     return call("GET", "/api/me", cookie=tok)[0] == 200
 
 
-def resets():
+def links():
     with app.db() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM password_resets")]
+        return [dict(r) for r in c.execute("SELECT * FROM password_reset_links")]
 
 
-ru_bad = MESSAGES["reset_bad"]["ru"]
+def cooldowns():
+    with app.db() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM password_reset_cooldowns")]
 
-# ================================================================ 1. e-mail, full cycle (+ integrity before the code)
+
+def db_dump():
+    with app.db() as c:
+        return json.dumps(links() + cooldowns() + [dict(r) for r in c.execute("SELECT * FROM users")])
+
+
+def end_cooldowns():
+    with app.db() as c:
+        c.execute("UPDATE password_reset_cooldowns SET until = ?", (app._iso(app._utcnow() - app.dt.timedelta(seconds=1)),))
+
+
+def request_email(addr):
+    MAILS.clear()
+    return call("POST", "/api/password/reset/email", {"email": addr})
+
+
+def confirm(token, password):
+    return call("POST", "/api/password/reset/confirm", {"token": token, "password": password})
+
+
 OLD, NEW = "Old-pass-111", "New-pass-222"
+SENT = {"sent": True, "retry_after": 900}
+
+# ================================================================ 1 + 6. e-mail, full cycle and account integrity
 uid = make_user("alice", OLD, "email", "alice@example.com")
 st, old_tok = login("alice", OLD)
 check("e-mail: the owner is signed in before the recovery", st == 200 and me_ok(old_tok))
 before = user_row(uid)
-
-MAILS.clear()
-st, data, _ = call("POST", "/api/password/reset/email", {"email": "  Alice@Example.COM "})
-check("e-mail: step 1 answers {sent: true}", st == 200 and data == {"sent": True, "expires_in": 900}, (st, data))
-check("e-mail: one code e-mail went to the normalised address", len(MAILS) == 1 and MAILS[0]["to"] in (["alice@example.com"], "alice@example.com"), MAILS)
-code = mail_code()
-rows = resets()
-check("e-mail: the reset row keeps hashes only (no address, no code)",
-      len(rows) == 1 and "alice" not in json.dumps(rows) and code not in json.dumps(rows), rows)
-wrong = "000000" if code != "000000" else "111111"
-st, data, _ = call("POST", "/api/password/reset/confirm", {"channel": "email", "email": "alice@example.com", "code": wrong, "password": NEW})
-check("e-mail: a wrong code -> 400 reset_bad", st == 400 and data.get("code") == "reset_bad", (st, data))
-# INTEGRITY: request + wrong code changed nothing in users — the old password and the old session still work
-check("integrity: the users row is untouched before the right code", user_row(uid) == before)
-check("integrity: the old session still works before the right code", me_ok(old_tok))
-check("integrity: the old password still signs in before the right code", login("alice", OLD)[0] == 200)
+st, data, _ = request_email("  Alice@Example.COM ")
+check("e-mail: step 1 answers {sent: true, retry_after: 900}", st == 200 and data == SENT, (st, data))
+check("e-mail: one e-mail with a #reset= link went to the normalised address",
+      len(MAILS) == 1 and "alice@example.com" in json.dumps(MAILS[0]["to"]) and mail_token(), MAILS)
+check("e-mail: the e-mail is trilingual and says 15 minutes, no List-Unsubscribe",
+      all(x in MAILS[0]["text"] for x in ("действует 15 минут", "15 минут жарамды", "valid for 15 minutes"))
+      and "List-Unsubscribe" not in json.dumps(MAILS[0].get("headers") or {}), MAILS[0])
+token = mail_token()
+st, data, _ = call("POST", "/api/password/reset/check", {"token": token})
+check("e-mail: /check -> ok, the account name and the time left", st == 200 and data["username"] == "alice"
+      and 0 < data["expires_in"] <= 900, (st, data))
+check("e-mail: /check does NOT consume the link", len(links()) == 1)
+call("POST", "/api/password/reset/check", {"token": token})
+check("integrity: after the request and /check the users row is untouched", user_row(uid) == before)
+check("integrity: the old session still works before /confirm", me_ok(old_tok))
+check("integrity: the old password still signs in before /confirm", login("alice", OLD)[0] == 200)
 check("integrity: the new password does not sign in yet", login("alice", NEW)[0] == 401)
+st, data, _ = confirm("Z" * 43, NEW)
+check("integrity: a forged token changes nothing", st == 400 and data.get("code") == "reset_link_bad"
+      and user_row(uid) == before and me_ok(old_tok), (st, data))
 
-st, data, new_tok = call("POST", "/api/password/reset/confirm",
-                         {"channel": "email", "email": "ALICE@example.com", "code": code, "password": NEW})
-check("e-mail: the right code + a new password -> 200 and a fresh session", st == 200 and data["username"] == "alice" and new_tok, (st, data))
+st, data, new_tok = confirm(token, NEW)
+check("e-mail: /confirm -> 200 and a fresh session", st == 200 and data["username"] == "alice" and new_tok, (st, data))
 check("e-mail: the fresh session works", me_ok(new_tok))
 check("e-mail: the OLD session is ended", not me_ok(old_tok))
 check("e-mail: the old password no longer signs in", login("alice", OLD)[0] == 401)
@@ -171,120 +217,147 @@ st, tok2 = login("alice", NEW)
 check("e-mail: the new password signs in", st == 200 and me_ok(tok2))
 check("e-mail: session_epoch went up by one", user_row(uid)["session_epoch"] == before["session_epoch"] + 1)
 check("e-mail: the confirmed contact hash is kept", user_row(uid)["verified_hash"] == before["verified_hash"])
-check("e-mail: the reset row is consumed", resets() == [])
-st, data, _ = call("POST", "/api/password/reset/confirm", {"channel": "email", "email": "alice@example.com", "code": code, "password": "Other-pass-333"})
-check("e-mail: the same code cannot be used twice", st == 400 and data.get("code") == "reset_bad", (st, data))
+check("e-mail: the link is consumed", links() == [])
+st, data, _ = confirm(token, "Other-pass-333")
+check("e-mail: the same link never works twice", st == 400 and data.get("code") == "reset_link_bad", (st, data))
+st, data, _ = call("POST", "/api/password/reset/check", {"token": token})
+check("e-mail: /check of a used link -> 400 reset_link_bad", st == 400 and data.get("code") == "reset_link_bad")
+
+# ================================================================ 9. the JWT has no new fields
+payload = json.loads(base64.urlsafe_b64decode(new_tok.split(".")[1] + "=="))
+check("JWT: only sub / iat / exp / ep", set(payload) <= {"sub", "iat", "exp", "ep"} and payload["ep"] == 1, payload)
+
+# ================================================================ 3. cooldown (e-mail)
+st, data, _ = request_email("alice@example.com")
+check("cooldown: a repeat within 15 minutes -> 429 reset_cooldown", st == 429 and data.get("code") == "reset_cooldown", (st, data))
+check("cooldown: retry_after in 1..900 and the Retry-After header",
+      0 < data["retry_after"] <= 900 and LAST_HEADERS.get("retry-after") == str(data["retry_after"]), (data, LAST_HEADERS))
+check("cooldown: the message shows the time as mm:ss", re.search(r"\d\d:\d\d", data["detail"]), data)
+check("cooldown: no e-mail was sent", MAILS == [])
+r1 = request_email("nobody@example.com")
+r2 = request_email("nobody@example.com")
+check("cooldown: an UNKNOWN address gets the same 200 and then the same 429",
+      r1[:2] == (200, SENT) and r2[0] == 429 and r2[1]["code"] == "reset_cooldown" and MAILS == [], (r1, r2))
+end_cooldowns()
+st, data, _ = request_email("alice@example.com")
+check("cooldown: after 15 minutes a new link can be sent", st == 200 and len(MAILS) == 1 and mail_token(), (st, data))
+first = mail_token()
+check("cooldown: one live link per account", len(links()) == 1)
+
+# ================================================================ 4. link lifetime
+with app.db() as c:
+    c.execute("UPDATE password_reset_links SET expires_at = ?", (app._iso(app._utcnow() - app.dt.timedelta(seconds=1)),))
+st, data, _ = call("POST", "/api/password/reset/check", {"token": first})
+check("lifetime: /check of a link older than 15 minutes -> 400", st == 400 and data.get("code") == "reset_link_bad")
+st, data, _ = confirm(first, "Other-pass-333")
+check("lifetime: /confirm of an expired link -> 400, the password stays", st == 400 and login("alice", NEW)[0] == 200)
+check("lifetime: RESET_TTL and RESET_COOLDOWN are 15 minutes",
+      app.RESET_TTL.total_seconds() == 900 and app.RESET_COOLDOWN.total_seconds() == 900)
+for bad in ("", "short", "A" * 43, "../../etc/passwd" + "a" * 30):
+    st, data, _ = call("POST", "/api/password/reset/check", {"token": bad})
+    check(f"lifetime: a forged / empty token ({bad[:6]!r}) -> 400 reset_link_bad",
+          st == 400 and data.get("code") == "reset_link_bad", (st, data))
+
+# ================================================================ 8. a weak password keeps the link valid
+end_cooldowns()
+request_email("alice@example.com")
+tok3 = mail_token()
+st, data, _ = confirm(tok3, "123")
+check("weak password: -> 400, the link stays valid", st == 400 and len(links()) == 1
+      and call("POST", "/api/password/reset/check", {"token": tok3})[0] == 200, (st, data))
+st, data, _ = confirm(tok3, "alice")
+check("weak password: equal to the login -> 400", st == 400 and len(links()) == 1, (st, data))
 
 # ================================================================ 2. Telegram, full cycle
 CHAT = 555001
 uid_tg = make_user("bob", OLD, "telegram", str(CHAT))
 st, bob_old = login("bob", OLD)
 before = user_row(uid_tg)
-st, data, _ = call("POST", "/api/password/reset/telegram", {})
-token = (data or {}).get("reset_token", "")
-check("telegram: step 1 gives a one-time bot link", st == 200 and data["url"] == f"https://t.me/khalen_sos_bot?start=reset_{token}", (st, data))
-check("telegram: only the HMAC of the token is stored", token and token not in json.dumps(resets()))
-check("telegram: a code before the bot step is refused",
-      call("POST", "/api/password/reset/confirm", {"channel": "telegram", "reset_token": token, "code": "123456", "password": NEW})[0] == 400)
-text = bot_start(CHAT, f"/start reset_{token}", "kk")
-m = re.search(r"<code>(\d{6})</code>", text)
-check("telegram: the bot sends a 6-digit code in the user's language (kk)", m and "Құпиясөзді қалпына келтіру коды" in text, text)
-tg_code = m.group(1) if m else ""
-check("telegram: the code is not stored in clear", tg_code and tg_code not in json.dumps(resets()))
-check("integrity: telegram — users untouched, the old session works before the code",
+text, payload = bot(CHAT, "/start reset", "kk")
+m = LINK_RE.search(text)
+check("telegram: /start reset sends a one-time link in the user's language (kk)",
+      m and "Құпиясөзді ауыстыру сілтемесі" in text, text)
+check("telegram: the link message has no web page preview", payload.get("disable_web_page_preview") is True, payload)
+tg_token = m.group(1) if m else ""
+check("integrity: telegram — users untouched, the old session works before /confirm",
       user_row(uid_tg) == before and me_ok(bob_old) and login("bob", OLD)[0] == 200)
-check("telegram: the same link cannot issue a second code", "устарела" in bot_start(CHAT, f"/start reset_{token}", "ru"))
-st, data, bob_new = call("POST", "/api/password/reset/confirm",
-                         {"channel": "telegram", "reset_token": token, "code": tg_code, "password": NEW})
-check("telegram: code + new password -> 200", st == 200 and data["username"] == "bob", (st, data))
+text, _ = bot(CHAT, "/reset", "ru")
+check("telegram: /reset within 15 minutes -> «wait mm:ss» (ru), no new link",
+      "Новую можно запросить через" in text and re.search(r"\d\d:\d\d", text) and not LINK_RE.search(text), text)
+st, data, bob_new = confirm(tg_token, NEW)
+check("telegram: link + new password -> 200", st == 200 and data["username"] == "bob", (st, data))
 check("telegram: old session ended, old password fails, new one works",
       not me_ok(bob_old) and me_ok(bob_new) and login("bob", OLD)[0] == 401 and login("bob", NEW)[0] == 200)
-# a chat that is not confirmed for any account
-st, data, _ = call("POST", "/api/password/reset/telegram", {})
-text = bot_start(999999, f"/start reset_{data['reset_token']}", "en")
-check("telegram: an unknown chat gets «not confirmed», no code", "not confirmed" in text and "<code>" not in text, text)
-check("telegram: a forged token -> «expired / used»", "expired" in bot_start(CHAT, "/start reset_" + "A" * 32, "en"))
+end_cooldowns()
+text, _ = bot(CHAT, "/reset", "en")
+check("telegram: /reset after the cooldown sends a link (en)", LINK_RE.search(text) and "valid for 15 minutes" in text, text)
+text, _ = bot(999999, "/reset", "en")
+check("telegram: an unknown chat gets «not confirmed», no link", "not confirmed" in text and not LINK_RE.search(text), text)
+text, _ = bot(CHAT, "/start reset_" + "A" * 32, "ru")
+check("telegram: an old v1 link /start reset_<token> -> «outdated, use /reset»", "устарела" in text and "/reset" in text, text)
+# one cooldown per account for both channels
+end_cooldowns()
+text, _ = bot(CHAT, "/reset", "ru")       # bob: a link by Telegram ...
+with app.db() as c:                       # ... then bob switches his confirmed contact to e-mail (as if re-confirmed)
+    c.execute("UPDATE users SET verified_channel = 'email', verified_hash = ? WHERE id = ?",
+              (app.contact_hash("email", "bob@example.com"), uid_tg))
+st, data, _ = request_email("bob@example.com")
+check("cooldown: the account cooldown is shared by both channels (no e-mail right after a Telegram link)",
+      st == 200 and data == SENT and MAILS == [], (st, data, MAILS))
 
-# ================================================================ 3. brute force and expiry
-uid_c = make_user("carol", OLD, "email", "carol@example.com")
-st, carol_old = login("carol", OLD)
-before = user_row(uid_c)
-MAILS.clear()
-call("POST", "/api/password/reset/email", {"email": "carol@example.com"})
-code = mail_code()
-wrong = [f"{(int(code) + i) % 10 ** 6:06d}" for i in range(1, 6)]
-for w in wrong:
-    st, data, _ = call("POST", "/api/password/reset/confirm", {"channel": "email", "email": "carol@example.com", "code": w, "password": NEW})
-check("brute force: 5 wrong codes -> the code is burnt (row deleted)", resets() == [])
-st, data, _ = call("POST", "/api/password/reset/confirm", {"channel": "email", "email": "carol@example.com", "code": code, "password": NEW})
-check("brute force: even the right code fails after 5 wrong ones", st == 400 and data.get("code") == "reset_bad", (st, data))
-check("integrity: after a burnt code the account, password and session are intact",
-      user_row(uid_c) == before and me_ok(carol_old) and login("carol", OLD)[0] == 200)
-# 4 wrong codes do not burn it yet
-MAILS.clear()
-call("POST", "/api/password/reset/email", {"email": "carol@example.com"})
-code = mail_code()
-for w in [f"{(int(code) + i) % 10 ** 6:06d}" for i in range(1, 5)]:
-    call("POST", "/api/password/reset/confirm", {"channel": "email", "email": "carol@example.com", "code": w, "password": NEW})
-check("brute force: 4 wrong codes are counted, the row survives", len(resets()) == 1 and resets()[0]["attempts"] == 4)
-# expiry: 15 minutes
-with app.db() as c:
-    c.execute("UPDATE password_resets SET expires_at = ?", (app._iso(app._utcnow() - app.dt.timedelta(seconds=1)),))
-st, data, _ = call("POST", "/api/password/reset/confirm", {"channel": "email", "email": "carol@example.com", "code": code, "password": NEW})
-check("expiry: a code older than 15 minutes is refused", st == 400 and data.get("code") == "reset_bad", (st, data))
-check("expiry: CODE_TTL is 15 minutes, CODE_TRIES is 5", app.CODE_TTL.total_seconds() == 900 and app.CODE_TRIES == 5)
-check("integrity: after an expired code the account, password and session are intact",
-      user_row(uid_c) == before and me_ok(carol_old) and login("carol", OLD)[0] == 200)
-# a weak new password burns no attempt
-MAILS.clear()
-call("POST", "/api/password/reset/email", {"email": "carol@example.com"})
-st, data, _ = call("POST", "/api/password/reset/confirm", {"channel": "email", "email": "carol@example.com", "code": "000000", "password": "123"})
-check("a too short new password -> 400, no attempt spent", st == 400 and resets()[-1]["attempts"] == 0, (st, data, resets()))
-
-# ================================================================ 4. administrator and no enumeration
+# ================================================================ 5. administrator and Google-only accounts
 ADMIN_PW = "Admin-pass-123"
 admin_id = make_user("khalen", ADMIN_PW, "email", "owner@example.com", admin=True)
-with app.db() as c:
-    c.execute("UPDATE users SET verified_hash = ? WHERE id = ?", (app.contact_hash("email", "owner@example.com"), admin_id))
 admin_before = user_row(admin_id)
-MAILS.clear()
-r_admin = call("POST", "/api/password/reset/email", {"email": "owner@example.com"})
-r_unknown = call("POST", "/api/password/reset/email", {"email": "nobody@example.com"})
-r_known = call("POST", "/api/password/reset/email", {"email": "alice@example.com"})
-check("no enumeration: admin / unknown / known e-mail get the SAME status and body",
-      r_admin[:2] == r_unknown[:2] == r_known[:2] == (200, {"sent": True, "expires_in": 900}), (r_admin, r_unknown, r_known))
-check("admin: no code e-mail for the administrator, none for an unknown address",
-      len(MAILS) == 1 and "alice@example.com" in json.dumps(MAILS[0]["to"]), MAILS)
-check("admin: no reset row was created for the administrator", all(r["user_id"] != admin_id for r in resets()))
-for guess in ("000000", "123456"):
-    st, data, _ = call("POST", "/api/password/reset/confirm", {"channel": "email", "email": "owner@example.com", "code": guess, "password": NEW})
-check("admin: confirm for the admin address -> the same 400 reset_bad", st == 400 and data.get("code") == "reset_bad")
-# even a reset row forced into the DB for the admin is refused at confirm
-with app.db() as c:
-    lk = app.contact_hash("email", "owner@example.com")
-    c.execute("INSERT INTO password_resets (channel, lookup_hash, user_id, secret_hash, created_at, expires_at) VALUES ('email',?,?,?,?,?)",
-              (lk, admin_id, app._reset_code_hash(lk, "424242"), app._iso(app._utcnow()), app._iso(app._utcnow() + app.CODE_TTL)))
-st, data, _ = call("POST", "/api/password/reset/confirm", {"channel": "email", "email": "owner@example.com", "code": "424242", "password": NEW})
-check("admin: even a valid code for the admin is refused", st == 400 and user_row(admin_id) == admin_before, (st, data))
+r_admin = request_email("owner@example.com")
+mails_admin = list(MAILS)
+r_unknown = request_email("nobody2@example.com")
+check("admin: the same answer as an unknown address", r_admin[:2] == r_unknown[:2] == (200, SENT), (r_admin, r_unknown))
+check("admin: no e-mail, no link for the administrator", mails_admin == [] and all(l["user_id"] != admin_id for l in links()))
+with app.db() as c:            # even a link forced into the DB for the admin is refused
+    forged = "F" * 43
+    c.execute("INSERT INTO password_reset_links (token_hash, user_id, channel, created_at, expires_at) VALUES (?,?,?,?,?)",
+              (app._reset_token_hash(forged), admin_id, "email", app._iso(app._utcnow()), app._iso(app._utcnow() + app.RESET_TTL)))
+check("admin: /check of a link for the admin -> 400", call("POST", "/api/password/reset/check", {"token": forged})[0] == 400)
+st, data, _ = confirm(forged, NEW)
+check("admin: /confirm for the admin -> 400, the admin row untouched", st == 400 and user_row(admin_id) == admin_before, (st, data))
 check("admin: the admin password still works", login("khalen", ADMIN_PW)[0] == 200)
-# the admin's Telegram
 with app.db() as c:
     c.execute("UPDATE users SET verified_channel = 'telegram', verified_hash = ? WHERE id = ?", (app.contact_hash("telegram", "777"), admin_id))
-st, data, _ = call("POST", "/api/password/reset/telegram", {})
-text = bot_start(777, f"/start reset_{data['reset_token']}", "ru")
-check("admin: the bot sends no code to the admin's chat", "<code>" not in text and "не подтверждён" in text, text)
+text, _ = bot(777, "/reset", "ru")
+check("admin: the bot sends no link to the admin's chat", not LINK_RE.search(text) and "не подтверждён" in text, text)
 check("admin: login «khalen» is protected by name too", app.is_protected_account({"username_lc": "khalen", "is_admin": 0}) is True)
-# per-address mail limit (≤ 3 in 10 minutes), counted for unknown addresses too
-codes = [call("POST", "/api/password/reset/email", {"email": "spam@example.com"})[0] for _ in range(4)]
-check("rate limit: the 4th request for one address in 10 min -> 429", codes == [200, 200, 200, 429], codes)
-# Google-only account: no reset
 with app.db() as c:
     gid = c.execute("INSERT INTO users (username, username_lc, password_hash, daily_requests_used, last_reset_date, created_at, "
                     "contact_verified, verified_channel, verified_hash) VALUES ('gina','gina','google:x',0,?,?,1,'email',?)",
                     (app._today(), app._iso(app._utcnow()), app.contact_hash("email", "gina@example.com"))).lastrowid
-MAILS.clear()
-st, data, _ = call("POST", "/api/password/reset/email", {"email": "gina@example.com"})
-check("google-only account: the same answer, no e-mail", st == 200 and data["sent"] and MAILS == [])
+st, data, _ = request_email("gina@example.com")
+check("google-only account: the same answer, no e-mail", st == 200 and data == SENT and MAILS == [])
+with app.db() as c:
+    c.execute("UPDATE users SET verified_channel = 'telegram', verified_hash = ? WHERE id = ?", (app.contact_hash("telegram", "888"), gid))
+text, _ = bot(888, "/reset", "en")
+check("google-only account: the bot sends no link", not LINK_RE.search(text), text)
+
+# ================================================================ 7. Zero-PII
+dump = db_dump()
+check("Zero-PII: no e-mail address in the DB tables", not re.search(r"[a-z0-9]+@example\.com", dump), dump[:200])
+check("Zero-PII: no Telegram chat id in the DB tables", str(CHAT) not in dump and '"777"' not in dump)
+check("Zero-PII: no reset token in clear in the DB", all(t and t not in dump for t in (token, first, tok3, tg_token)))
+with app.db() as c:
+    tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+check("Zero-PII: the old v1 table is gone", "password_resets" not in tables, tables)
+log = OUT.getvalue()
+check("Zero-Log: the server output has no address and no token",
+      "@example.com" not in log and all(t not in log for t in (token, first, tok3, tg_token)) and str(CHAT) not in log, log[-500:])
+check("Zero-Log: the server output names only the channel", "password-reset: done email" in log and "password-reset: done telegram" in log)
+# the hourly cleanup removes expired links and cooldowns
+with app.db() as c:
+    past = app._iso(app._utcnow() - app.dt.timedelta(seconds=1))
+    c.execute("UPDATE password_reset_links SET expires_at = ?", (past,))
+    c.execute("UPDATE password_reset_cooldowns SET until = ?", (past,))
+with contextlib.redirect_stdout(OUT):
+    app.sos_cleanup()
+check("cleanup: expired links and cooldowns are deleted", links() == [] and cooldowns() == [])
 
 print()
 print("ALL OK" if not fails else f"FAILED: {len(fails)}")

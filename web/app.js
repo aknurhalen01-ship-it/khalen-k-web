@@ -7,6 +7,20 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
+/* Password recovery link https://khalen-k.com/#reset=<token>: taken BEFORE routing, removed from the address bar and
+   the history at once (history.replaceState) and kept only in memory — the fragment never reaches the server, the
+   nginx logs or a Referer. '' = a malformed link. */
+let resetLinkToken = null;
+function takeResetLink() {
+  if (!location.hash.startsWith('#reset=')) return false;
+  const m = /^#reset=([A-Za-z0-9_-]{32,64})$/.exec(location.hash);
+  resetLinkToken = m ? m[1] : '';
+  history.replaceState(null, '', '/#account');
+  return true;
+}
+takeResetLink();
+window.addEventListener('hashchange', () => { if (takeResetLink()) resetOpenLink(); });   // before the router's listener
+
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -1098,86 +1112,152 @@ $('#auth-form').addEventListener('submit', async (e) => {
     updateAuthButton();
   }
 });
-/* ---- password recovery: by the e-mail / Telegram CONFIRMED at sign-up. Step 1 asks for a code (e-mail: always the
-   same «sent» answer; Telegram: a one-time bot link, the bot sends the code to the confirmed chat), step 2 sends the
-   6-digit code + a new password. Until the right code the account is not touched at all. */
-let resetToken = null;
+/* ---- password recovery v2: step 1 sends a one-time 15-minute LINK (e-mail: always the same neutral answer;
+   Telegram: the bot sends it to the confirmed chat); a new one can be sent 15 minutes later (the server answers
+   429 reset_cooldown + retry_after, shown as a countdown). Step 3: the link opens the new-password form at once. */
+const RESET_WAIT_KEY = 'khalen.resetWaitUntil';      // only the END TIME of the cooldown — never the address
+let resetTimer = null;
+let resetBot = null;
 const resetChannel = () => ($('input[name="reset-ch"]:checked') || {}).value || 'email';
+const resetFmt = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+function resetWaitUntil() {
+  let v = 0;
+  try { v = Number(sessionStorage.getItem(RESET_WAIT_KEY) || 0); } catch (_) { /* storage blocked */ }
+  return v > Date.now() ? v : 0;
+}
+function resetTick() {
+  const until = resetWaitUntil();
+  const el = $('#reset-wait');
+  if (!until) {
+    clearInterval(resetTimer);
+    resetTimer = null;
+    el.hidden = true;
+    $('#reset-send').disabled = false;
+    return;
+  }
+  el.textContent = t('reset.wait', { t: resetFmt(Math.ceil((until - Date.now()) / 1000)) });
+  el.hidden = false;
+  $('#reset-send').disabled = true;
+}
+function resetStartWait(sec) {
+  try { sessionStorage.setItem(RESET_WAIT_KEY, String(Date.now() + Math.max(1, sec) * 1000)); } catch (_) { /* no storage */ }
+  clearInterval(resetTimer);
+  resetTimer = setInterval(resetTick, 1000);
+  resetTick();
+}
+function resetClearWait() {
+  try { sessionStorage.removeItem(RESET_WAIT_KEY); } catch (_) { /* no storage */ }
+  resetTick();
+}
+async function resetLoadBot() {
+  if (resetBot === null) {
+    const r = await api('sos/config').catch(() => null);
+    resetBot = (r && r.ok && r.data && r.data.telegram_bot) || '';
+  }
+  const a = $('#reset-tg-link');
+  a.hidden = !resetBot;
+  if (resetBot) a.href = `https://t.me/${encodeURIComponent(resetBot)}?start=reset`;
+  else $('#reset-msg').textContent = t('reset.tgOff');
+}
+function resetChannelUi() {
+  const tg = resetChannel() === 'telegram';
+  $('#reset-email-box').hidden = tg;
+  $('#reset-tg-box').hidden = !tg;
+  $('#reset-sent').hidden = true;
+  $('#reset-msg').textContent = '';
+  if (tg) resetLoadBot();
+  else resetTick();
+}
 function resetShow(on) {
   $('#reset-box').hidden = !on;
   $('#auth-form').hidden = on;
   $('#auth .seg').hidden = on;
-  resetToken = null;
-  $('#reset-step2').hidden = true;
-  $('#reset-tg-link').hidden = true;
+  $('#reset-sent').hidden = true;
   $('#reset-msg').textContent = '';
-  $('#reset-code').value = '';
-  $('#reset-pass').value = '';
-  $('#reset-email-box').hidden = resetChannel() !== 'email';
-  if (on) $(resetChannel() === 'email' ? '#reset-email' : '#reset-send').focus();
+  if (on) {
+    resetChannelUi();
+    if (resetChannel() === 'email') $('#reset-email').focus();
+  }
 }
 $('#forgot-open').addEventListener('click', () => resetShow(true));
 $('#reset-back').addEventListener('click', () => resetShow(false));
-$$('input[name="reset-ch"]').forEach((r) => r.addEventListener('change', () => {
-  resetToken = null;
-  $('#reset-email-box').hidden = resetChannel() !== 'email';
-  $('#reset-step2').hidden = true;
-  $('#reset-tg-link').hidden = true;
-  $('#reset-msg').textContent = '';
-}));
+$$('input[name="reset-ch"]').forEach((r) => r.addEventListener('change', resetChannelUi));
+$('#reset-email').addEventListener('input', () => { $('#reset-sent').hidden = true; resetClearWait(); });  // another address
 $('#reset-send').addEventListener('click', async () => {
   const msg = $('#reset-msg');
   msg.textContent = '';
-  const ch = resetChannel();
-  let win = null;
-  if (ch === 'email') {
-    const email = $('#reset-email').value.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { msg.textContent = t('reg.needEmail'); return; }
-  } else {
-    win = window.open('about:blank', '_blank');      // opened synchronously: no popup blocker
-  }
+  const email = $('#reset-email').value.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { msg.textContent = t('reg.needEmail'); return; }
   $('#reset-send').disabled = true;
   try {
-    const r = ch === 'email'
-      ? await postJson('password/reset/email', { email: $('#reset-email').value.trim() })
-      : await postJson('password/reset/telegram', {});
-    if (!r.ok) { if (win) win.close(); msg.textContent = apiError(r); return; }
-    $('#reset-step2').hidden = false;
-    if (ch === 'email') {
-      $('#reset-step-text').textContent = t('reset.sentEmail');
+    const r = await postJson('password/reset/email', { email });
+    if (r.ok) {
+      $('#reset-sent').textContent = t('reset.sentLink');
+      $('#reset-sent').hidden = false;
+      resetStartWait(Number(r.data.retry_after) || 900);
+    } else if (r.status === 429 && r.data && r.data.code === 'reset_cooldown') {
+      resetStartWait(Number(r.data.retry_after) || 900);       // the timer says the rest
     } else {
-      resetToken = r.data.reset_token;
-      const link = $('#reset-tg-link');
-      link.href = r.data.url;
-      link.textContent = t('reg.tgOpen', { bot: '@' + (r.data.url.split('t.me/')[1] || '').split('?')[0] });
-      link.hidden = false;
-      if (win) win.location.href = r.data.url;
-      $('#reset-step-text').textContent = t('reset.sentTg');
+      msg.textContent = apiError(r);
     }
-    $('#reset-code').focus();
   } catch (_) {
-    if (win) win.close();
     msg.textContent = t('err.network');
   } finally {
-    $('#reset-send').disabled = false;
+    resetTick();
   }
 });
-$('#reset-confirm').addEventListener('click', async () => {
-  const msg = $('#reset-msg');
-  const code = $('#reset-code').value.replace(/\D/g, '');
+
+/* step 3: the page was opened by the link — the form is shown at once, the link is checked meanwhile */
+function resetLinkBad(text) {
+  $('#reset-link-form').hidden = true;
+  $('#reset-link-user').textContent = '';
+  $('#reset-link-msg').textContent = text || t('reset.linkBad');
+  $('#reset-again').hidden = false;
+  resetLinkToken = null;
+}
+async function resetOpenLink() {
+  if (resetLinkToken === null) return;
+  const card = $('#reset-link-card');
+  card.hidden = false;
+  $('#reset-link-form').hidden = false;
+  $('#reset-again').hidden = true;
+  $('#reset-link-msg').textContent = '';
+  $('#reset-link-user').textContent = '';
+  $('#reset-pass').value = '';
+  $('#reset-pass2').value = '';
+  $('#reset-pass').focus();
+  if (!resetLinkToken) { resetLinkBad(); return; }
+  const r = await postJson('password/reset/check', { token: resetLinkToken }).catch(() => null);
+  if (!r) { $('#reset-link-msg').textContent = t('err.network'); return; }
+  if (!r.ok) { resetLinkBad(r.data && r.data.code === 'reset_link_bad' ? apiError(r) : ''); return; }
+  $('#reset-link-user').textContent = t('reset.forUser', { name: r.data.username });
+  $('#reset-user').value = r.data.username;
+}
+$('#reset-again').addEventListener('click', () => {
+  $('#reset-link-card').hidden = true;
+  if (!user) { setAuthMode('login'); resetShow(true); }
+});
+$('#reset-link-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = $('#reset-link-msg');
   const password = $('#reset-pass').value;
-  if (code.length !== 6) { msg.textContent = t('reset.needCode'); return; }
   if (password.length < 6) { msg.textContent = t('auth.pwShort'); return; }
-  const ch = resetChannel();
-  const body = { channel: ch, code, password };
-  if (ch === 'email') body.email = $('#reset-email').value.trim();
-  else body.reset_token = resetToken || '';
+  if (password !== $('#reset-pass2').value) { msg.textContent = t('reset.mismatch'); return; }
+  if (!resetLinkToken) { resetLinkBad(); return; }
   $('#reset-confirm').disabled = true;
   try {
-    const r = await postJson('password/reset/confirm', body);
-    if (!r.ok) { msg.textContent = apiError(r); return; }
-    $('#reset-email').value = '';
+    const r = await postJson('password/reset/confirm', { token: resetLinkToken, password });
+    if (!r.ok) {
+      if (r.data && r.data.code === 'reset_link_bad') resetLinkBad(apiError(r));
+      else msg.textContent = apiError(r);
+      return;
+    }
+    resetLinkToken = null;
+    $('#reset-pass').value = '';
+    $('#reset-pass2').value = '';
+    $('#reset-link-card').hidden = true;
     resetShow(false);
+    resetClearWait();
     await loadMe();
     toast(t('toast.pwReset'));
   } catch (_) {
@@ -1186,6 +1266,9 @@ $('#reset-confirm').addEventListener('click', async () => {
     $('#reset-confirm').disabled = false;
   }
 });
+resetTick();                                         // a cooldown started before a page reload keeps counting
+if (resetWaitUntil()) resetTimer = setInterval(resetTick, 1000);
+resetOpenLink();
 $('#logout').addEventListener('click', async () => {
   await api('logout', { method: 'POST' });
   user = null;

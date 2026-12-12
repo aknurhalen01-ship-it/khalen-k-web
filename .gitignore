@@ -91,3 +91,5 @@ web/kai/appk/version.json
 # local audit / fix reports (server details, never committed)
 *_audit.md
 *_fix_report.md
+*_audit_report.md
+*_plan.md

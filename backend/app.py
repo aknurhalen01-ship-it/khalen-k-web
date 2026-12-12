@@ -10,6 +10,7 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
+import math
 import json
 import os
 import re
@@ -361,17 +362,19 @@ CREATE TABLE IF NOT EXISTS analytics_uniques (
     visitor_hash TEXT NOT NULL,     -- HMAC-SHA256(date|IP|User-Agent, ANALYTICS_SALT), the IP is never stored
     PRIMARY KEY (date, visitor_hash)
 );
-CREATE TABLE IF NOT EXISTS password_resets (   -- password recovery: 15 min, hashes only — never a contact
+DROP TABLE IF EXISTS password_resets;           -- v1 (6-digit codes): only temporary rows of <= 15 minutes
+CREATE TABLE IF NOT EXISTS password_reset_links (   -- password recovery v2: a one-time link, 15 min, hashes only
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash  TEXT NOT NULL UNIQUE,               -- HMAC-SHA256(CONTACT_SALT, "reset-link:" + token), never the token
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     channel     TEXT NOT NULL CHECK (channel IN ('email', 'telegram')),
-    lookup_hash TEXT NOT NULL,      -- e-mail: HMAC of the address, Telegram: HMAC of the one-time token of the link
-    user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,   -- Telegram: NULL until the bot found the account
-    secret_hash TEXT,               -- HMAC of the 6-digit code (Telegram: NULL until the bot sent it)
-    attempts    INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL,
     expires_at  TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_password_resets ON password_resets(channel, lookup_hash);
+CREATE TABLE IF NOT EXISTS password_reset_cooldowns (   -- 15-minute resend cooldown, no contact
+    key_hash    TEXT PRIMARY KEY,               -- HMAC of the contact hash / of the account id, never the contact
+    until       TEXT NOT NULL
+);
 """
 
 # Columns added after the first release (ALTER TABLE keeps existing rows).
@@ -593,6 +596,7 @@ SLEEP_OPEN_PATHS = {"/api/health", "/api/status", "/api/appk/version.json", "/ap
                     # «SOS: Paws» works 24/7 — whatever SOS needs stays open while the rest of the site sleeps:
                     "/api/sos", "/api/geo/detect", "/api/register", "/api/register/confirm", "/api/register/status",
                     "/api/consent",
+                    "/api/password/reset/email", "/api/password/reset/check", "/api/password/reset/confirm",
                     "/api/auth/providers", "/api/auth/google", "/api/auth/google/callback"}
 SLEEP_OPEN_PREFIXES = ("/api/sos/", "/api/me/verify/",    # every SOS endpoint + contact verification
                        "/api/family-sos")                  # the private family emergency channel: always on
@@ -1183,31 +1187,46 @@ def login(creds: Credentials, response: Response):
     return {"username": row["username"], "access_token": token, "token_type": "bearer"}
 
 
-# ---------------------------------------------------------------- password recovery (Zero-PII)
-# By the e-mail or the Telegram chat CONFIRMED at sign-up: the server only computes HMAC-SHA256 of the contact and
-# compares it with users.verified_hash — the address / chat number is never stored. A 6-digit code lives 15 minutes
-# (CODE_TTL) as an HMAC, 5 wrong entries (CODE_TRIES) burn it. The administrator account and Google-only accounts
-# cannot be reset here. An e-mail request always answers the same «sent» (no hint whether an account exists); the
-# code e-mail itself is sent in the background, after the answer. Rate limits: nginx khalen_auth per IP (20/min,
-# the IP never reaches the backend) + ≤ 3 e-mails per address in 10 min (HMAC-keyed counters, mail_allowed).
+# ---------------------------------------------------------------- password recovery v2 (Zero-PII)
+# By the e-mail or the Telegram chat CONFIRMED at sign-up. The server only computes HMAC-SHA256 of the contact and
+# compares it with users.verified_hash — the address / chat number is never stored. Instead of a code it sends a
+# ONE-TIME LINK https://khalen-k.com/#reset=<token> (256-bit token, only its HMAC in password_reset_links, 15 minutes).
+# The token sits in the URL fragment: never sent to the server, never in nginx logs or a Referer; the page takes it,
+# clears it with history.replaceState and only POST /check and POST /confirm see it — a mail scanner or a Telegram
+# link preview that opens the link burns nothing. Resend cooldown: 15 minutes per contact AND per account
+# (password_reset_cooldowns, HMAC keys), answered as 429 reset_cooldown + retry_after; for e-mail it is set for ANY
+# well-formed address, so neither the answer nor the timer tells whether an account exists. The administrator and
+# Google-only accounts cannot be reset. Until /confirm the users row is not touched; /confirm consumes the link, writes
+# the new bcrypt hash and session_epoch + 1 (every old session ends) in ONE transaction.
+RESET_TTL = CODE_TTL                 # the link lives 15 minutes ...
+RESET_COOLDOWN = CODE_TTL            # ... and a new one can be sent 15 minutes after the previous one
+RESET_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,64}")
+
+
 class ResetEmailIn(BaseModel):
     email: str = Field(max_length=254)
 
 
+class ResetTokenIn(BaseModel):
+    token: str = Field(max_length=64)
+
+
 class ResetConfirmIn(BaseModel):
-    channel: str = Field(max_length=10)
-    email: str = Field(default="", max_length=254)          # channel «email»: hashed, never stored
-    reset_token: str = Field(default="", max_length=64)     # channel «telegram»: the one-time token of the bot link
-    code: str = Field(max_length=12)
+    token: str = Field(max_length=64)
     password: str = Field(max_length=256)
 
 
-def _reset_code_hash(lookup: str, code: str) -> str:
-    return hmac.new(CONTACT_SALT.encode(), f"reset-code:{lookup}:{code}".encode(), hashlib.sha256).hexdigest()
+def _reset_hmac(kind: str, value: str) -> str:
+    return hmac.new(CONTACT_SALT.encode(), f"{kind}:{value}".encode(), hashlib.sha256).hexdigest()
 
 
 def _reset_token_hash(token: str) -> str:
-    return hmac.new(CONTACT_SALT.encode(), f"reset-tg:{token}".encode(), hashlib.sha256).hexdigest()
+    return _reset_hmac("reset-link", token)
+
+
+def _cooldown_key(kind: str, value) -> str:
+    """kind: «email» / «tg» (value = the contact HMAC) or «user» (value = the account id)."""
+    return _reset_hmac(f"reset-cd:{kind}", str(value))
 
 
 def _reset_target(conn: sqlite3.Connection, channel: str, chash: str):
@@ -1220,127 +1239,159 @@ def _reset_target(conn: sqlite3.Connection, channel: str, chash: str):
 
 
 def _reset_cleanup(conn: sqlite3.Connection) -> None:
-    conn.execute("DELETE FROM password_resets WHERE expires_at <= ?", (_now_iso(),))
+    now = _now_iso()
+    conn.execute("DELETE FROM password_reset_links WHERE expires_at <= ?", (now,))
+    conn.execute("DELETE FROM password_reset_cooldowns WHERE until <= ?", (now,))
 
 
-async def _send_reset_mail(email: str, subject: str, text: str) -> None:
+def _cooldown_left(conn: sqlite3.Connection, *keys: str) -> int:
+    """Seconds until a new link may be sent (0 = now)."""
+    now = _utcnow()
+    left = 0
+    for k in keys:
+        r = conn.execute("SELECT until FROM password_reset_cooldowns WHERE key_hash = ?", (k,)).fetchone()
+        if r is not None:
+            left = max(left, math.ceil((dt.datetime.fromisoformat(r["until"]) - now).total_seconds()))
+    return max(0, left)
+
+
+def _claim_cooldown(conn: sqlite3.Connection, key: str) -> bool:
+    """Atomically starts a 15-minute cooldown; False if one is still running (two parallel requests: one wins)."""
+    now = _utcnow()
+    return conn.execute("INSERT INTO password_reset_cooldowns (key_hash, until) VALUES (?, ?) "
+                        "ON CONFLICT(key_hash) DO UPDATE SET until = excluded.until WHERE password_reset_cooldowns.until <= ?",
+                        (key, _iso(now + RESET_COOLDOWN), _iso(now))).rowcount == 1
+
+
+def _new_reset_link(conn: sqlite3.Connection, user_id: int, channel: str) -> str:
+    token = secrets.token_urlsafe(32)
+    now = _utcnow()
+    conn.execute("DELETE FROM password_reset_links WHERE user_id = ?", (user_id,))     # one live link per account
+    conn.execute("INSERT INTO password_reset_links (token_hash, user_id, channel, created_at, expires_at) "
+                 "VALUES (?, ?, ?, ?, ?)", (_reset_token_hash(token), user_id, channel, _iso(now), _iso(now + RESET_TTL)))
+    return f"{mailer.SITE}/#reset={token}"
+
+
+def _mmss(seconds: int) -> str:
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
+def _cooldown_response(left: int) -> JSONResponse:
+    left = max(1, int(left))
+    return JSONResponse({"detail": tr("reset_cooldown", t=_mmss(left)), "code": "reset_cooldown", "retry_after": left},
+                        status_code=429, headers={"Retry-After": str(left)})
+
+
+async def _send_reset_mail(email: str, link: str) -> None:
+    subject, text = mailer.reset_email(link)
     res = await mailer.send_email(email, subject, text)
     if not res["ok"]:
-        print("password-reset: mail failed", flush=True)           # no address, no code
+        print("password-reset: mail failed", flush=True)           # no address, no link
 
 
 @app.post("/api/password/reset/email")
 async def password_reset_email(body: ResetEmailIn, background: BackgroundTasks):
-    """Step 1 (e-mail): ALWAYS {"sent": true} for a well-formed address — whether or not an account has it."""
+    """Step 1 (e-mail): {"sent": true, "retry_after": 900} for ANY well-formed address; a repeat within 15 minutes
+    -> 429 reset_cooldown + retry_after, also for ANY address (no hint whether an account exists)."""
     email = body.email.strip().lower()           # normalised BEFORE hashing, as at sign-up
     if not EMAIL_RE.fullmatch(email):
         raise HTTPException(400, tr("sos_email"))
     if not mailer.enabled():
         raise HTTPException(503, tr("sos_mail_off"))
-    if not await run_in_threadpool(mail_allowed, email):          # ≤ 3 per address / 10 min, counted for ANY address
-        raise HTTPException(429, tr("verify_limit"))
     chash = contact_hash("email", email)
-    code = None
+    ckey = _cooldown_key("email", chash)
+
+    def claim():
+        with db() as conn:
+            _reset_cleanup(conn)
+            return 0 if _claim_cooldown(conn, ckey) else _cooldown_left(conn, ckey)
+
+    left = await run_in_threadpool(claim)
+    if left:
+        del email
+        return _cooldown_response(left)
+    if not await run_in_threadpool(mail_allowed, email):          # second fence: <= 3 e-mails per address / 10 min
+        del email
+        raise HTTPException(429, tr("verify_limit"))
+
+    def prepare():
+        with db() as conn:
+            user = _reset_target(conn, "email", chash)
+            if user is None or not _claim_cooldown(conn, _cooldown_key("user", user["id"])):
+                return None
+            return _new_reset_link(conn, user["id"], "email")
+
+    link = await run_in_threadpool(prepare)
+    if link is not None:                         # sent after the answer: the same timing for a found / unknown address
+        background.add_task(_send_reset_mail, email, link)
+    del email, link
+    return {"sent": True, "retry_after": int(RESET_COOLDOWN.total_seconds())}
+
+
+def telegram_reset_link(chat_id: str) -> tuple[str, object]:
+    """Called by the bot on «/start reset» or «/reset»: ("ok", url) — the account confirmed with this chat gets a link
+    (sent to this chat only); ("wait", seconds) — the 15-minute cooldown is running; ("none", None) — no password
+    account (or the administrator / a Google-only account) has this chat."""
+    chash = contact_hash("telegram", str(chat_id).strip())
     with db() as conn:
         _reset_cleanup(conn)
-        user = _reset_target(conn, "email", chash)
-        if user is not None:
-            code = f"{secrets.randbelow(10 ** 6):06d}"
-            now = _utcnow()
-            conn.execute("DELETE FROM password_resets WHERE channel = 'email' AND lookup_hash = ?", (chash,))
-            conn.execute("INSERT INTO password_resets (channel, lookup_hash, user_id, secret_hash, created_at, expires_at) "
-                         "VALUES ('email', ?, ?, ?, ?, ?)",
-                         (chash, user["id"], _reset_code_hash(chash, code), _iso(now), _iso(now + CODE_TTL)))
-    if code is not None:                         # sent after the answer: the same timing for a found / unknown address
-        subject, text = mailer.reset_email(code)
-        background.add_task(_send_reset_mail, email, subject, text)
-    del email, code
-    return {"sent": True, "expires_in": int(CODE_TTL.total_seconds())}
-
-
-@app.post("/api/password/reset/telegram")
-def password_reset_telegram():
-    """Step 1 (Telegram): a one-time 15-minute link t.me/<bot>?start=reset_<token>; the bot finds the account by
-    HMAC(chat_id) and sends the 6-digit code to that chat. The browser keeps the token for step 2."""
-    if not (TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_USERNAME and TELEGRAM_WEBHOOK_SECRET):
-        raise HTTPException(503, tr("verify_tg_off"))
-    token = secrets.token_urlsafe(24)
-    now = _utcnow()
-    with db() as conn:
-        _reset_cleanup(conn)
-        conn.execute("INSERT INTO password_resets (channel, lookup_hash, created_at, expires_at) VALUES ('telegram', ?, ?, ?)",
-                     (_reset_token_hash(token), _iso(now), _iso(now + CODE_TTL)))
-    return {"url": f"https://t.me/{TELEGRAM_BOT_USERNAME}?start=reset_{token}", "reset_token": token,
-            "expires_in": int(CODE_TTL.total_seconds())}
-
-
-def telegram_reset_code(token: str, chat_id: str) -> tuple[str, str | None]:
-    """Called by the bot on «/start reset_<token>»: ("ok", code) — the account confirmed with this chat was found,
-    the code is sent to the chat; ("none", None) — no password account (or the administrator) has this chat;
-    ("bad", None) — unknown / expired / used link."""
-    if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", token or ""):
-        return "bad", None
-    lookup = _reset_token_hash(token)
-    with db() as conn:
-        row = conn.execute("SELECT id FROM password_resets WHERE channel = 'telegram' AND lookup_hash = ? "
-                           "AND secret_hash IS NULL AND expires_at > ?", (lookup, _now_iso())).fetchone()
-        if row is None:
-            return "bad", None
-        user = _reset_target(conn, "telegram", contact_hash("telegram", str(chat_id).strip()))
+        user = _reset_target(conn, "telegram", chash)
         if user is None:
-            conn.execute("DELETE FROM password_resets WHERE id = ?", (row["id"],))
             return "none", None
-        code = f"{secrets.randbelow(10 ** 6):06d}"
-        conn.execute("UPDATE password_resets SET user_id = ?, secret_hash = ? WHERE id = ?",
-                     (user["id"], _reset_code_hash(lookup, code), row["id"]))
-    return "ok", code
+        tkey, ukey = _cooldown_key("tg", chash), _cooldown_key("user", user["id"])
+        left = _cooldown_left(conn, tkey, ukey)
+        if left or not _claim_cooldown(conn, tkey):
+            return "wait", max(1, left or _cooldown_left(conn, tkey))
+        _claim_cooldown(conn, ukey)
+        return "ok", _new_reset_link(conn, user["id"], "telegram")
+
+
+def _reset_link_user(conn: sqlite3.Connection, token: str):
+    """(link row, user row) of a live link of a resettable account, else (None, None)."""
+    if not RESET_TOKEN_RE.fullmatch(token or ""):
+        return None, None
+    link = conn.execute("SELECT * FROM password_reset_links WHERE token_hash = ? AND expires_at > ?",
+                        (_reset_token_hash(token), _now_iso())).fetchone()
+    if link is None:
+        return None, None
+    user = conn.execute("SELECT * FROM users WHERE id = ?", (link["user_id"],)).fetchone()
+    if user is None or is_protected_account(user) or not str(user["password_hash"] or "").startswith("$2"):
+        return None, None
+    return link, user
+
+
+@app.post("/api/password/reset/check")
+def password_reset_check(body: ResetTokenIn):
+    """The page opened by the link asks whether it is still valid. Read-only: the link is NOT consumed here."""
+    with db() as conn:
+        link, user = _reset_link_user(conn, body.token)
+    if link is None:
+        raise CodedError(400, "reset_link_bad", tr("reset_link_bad"))
+    left = (dt.datetime.fromisoformat(link["expires_at"]) - _utcnow()).total_seconds()
+    return {"ok": True, "username": user["username"], "expires_in": max(1, int(left))}
 
 
 @app.post("/api/password/reset/confirm")
 async def password_reset_confirm(body: ResetConfirmIn, response: Response):
-    """Step 2: e-mail (or the Telegram token) + the 6-digit code + a new password. A wrong / expired code and an
-    unknown address answer the SAME 400 «reset_bad»; the 5th wrong code burns it. Success: a new bcrypt hash,
-    session_epoch + 1 (every old session ends) and a fresh session for this browser."""
-    channel = body.channel.strip().lower()
-    code = re.sub(r"\D", "", body.code)
-    _check_password(body.password)               # the generic rules first: a typo in the password burns no attempt
-    if channel == "email":
-        email = body.email.strip().lower()
-        lookup = contact_hash("email", email) if EMAIL_RE.fullmatch(email) else ""
-        del email
-    elif channel == "telegram" and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", body.reset_token or ""):
-        lookup = _reset_token_hash(body.reset_token)
-    else:
-        lookup = ""
-    ok, user, reset_id = False, None, None
-    if lookup and len(code) == 6:
-        with db() as conn:
-            row = conn.execute("SELECT * FROM password_resets WHERE channel = ? AND lookup_hash = ? AND user_id IS NOT NULL "
-                               "AND secret_hash IS NOT NULL AND expires_at > ? ORDER BY id DESC LIMIT 1",
-                               (channel, lookup, _now_iso())).fetchone()
-            if row is not None:
-                ok = hmac.compare_digest(row["secret_hash"], _reset_code_hash(lookup, code))
-                if not ok:                       # counted (and burnt at CODE_TRIES) in its own committed transaction
-                    if row["attempts"] + 1 >= CODE_TRIES:
-                        conn.execute("DELETE FROM password_resets WHERE id = ?", (row["id"],))
-                    else:
-                        conn.execute("UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?", (row["id"],))
-                else:
-                    user = conn.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
-                    reset_id = row["id"]
-    if not ok or user is None or is_protected_account(user) or not str(user["password_hash"] or "").startswith("$2"):
-        raise CodedError(400, "reset_bad", tr("reset_bad"))
+    """Step 3: the link token + a new password. Success: the link is consumed, a new bcrypt hash, session_epoch + 1
+    (every old session ends) — one transaction — and a fresh session for this browser."""
+    _check_password(body.password)               # the generic rules first: a weak password keeps the link valid
+    with db() as conn:
+        link, user = _reset_link_user(conn, body.token)
+    if link is None:
+        raise CodedError(400, "reset_link_bad", tr("reset_link_bad"))
     _check_password(body.password, user["username"])
     pw_hash = (await run_in_threadpool(bcrypt.hashpw, body.password.encode("utf-8"), bcrypt.gensalt(rounds=12))).decode()
-    # ONE transaction, only now: the reset row is consumed (a second use of the same code fails here) together with
-    # the new bcrypt hash and session_epoch + 1. Before this point the users row was never written.
+    # ONE transaction, only now: the link is consumed (a second use fails here) together with the new bcrypt hash and
+    # session_epoch + 1. Before this point the users row was never written.
     with db() as conn:
-        if conn.execute("DELETE FROM password_resets WHERE id = ? AND expires_at > ?", (reset_id, _now_iso())).rowcount != 1:
-            raise CodedError(400, "reset_bad", tr("reset_bad"))
+        if conn.execute("DELETE FROM password_reset_links WHERE id = ? AND expires_at > ?",
+                        (link["id"], _now_iso())).rowcount != 1:
+            raise CodedError(400, "reset_link_bad", tr("reset_link_bad"))
         conn.execute("UPDATE users SET password_hash = ?, session_epoch = session_epoch + 1 WHERE id = ?",
                      (pw_hash, user["id"]))
-        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user["id"],))
-    print("password-reset: done", channel, flush=True)                # the channel only — no account, no contact
+        conn.execute("DELETE FROM password_reset_links WHERE user_id = ?", (user["id"],))
+    print("password-reset: done", link["channel"], flush=True)        # the channel only — no account, no contact
     token = _issue_token(response, user["id"])
     return {"username": user["username"], "access_token": token, "token_type": "bearer"}
 
@@ -2954,6 +3005,7 @@ def sos_cleanup() -> dict:
                               (_iso(now - dt.timedelta(days=1)),)).rowcount
         conn.execute("DELETE FROM contact_codes WHERE expires_at <= ?", (_iso(now),))   # 15-minute codes / links
         conn.execute("DELETE FROM pending_registrations WHERE expires_at <= ?", (_iso(now),))   # unconfirmed sign-ups
+        _reset_cleanup(conn)                     # password-reset links (15 min) and resend cooldowns
         live = {n for r in conn.execute("SELECT photos_json, report_photos_json FROM sos_alerts") for n in alert_files(r)}
     orphans = photos.sweep_orphans(live)          # files left behind by a crash or a manual DB edit
     return {"photos": orphans, "pending": pending, "events": events, "contacts_wiped": wiped}
@@ -3110,8 +3162,8 @@ class _TgStore:
         return confirm_registration_link(token, chat_id)
 
     @staticmethod
-    def reset_password(token: str, chat_id: str) -> tuple[str, str | None]:
-        return telegram_reset_code(token, chat_id)
+    def reset_link(chat_id: str) -> tuple[str, object]:
+        return telegram_reset_link(chat_id)
 
 
 async def _tg_process(update: dict) -> None:

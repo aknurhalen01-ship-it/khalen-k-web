@@ -257,7 +257,11 @@ mark { background:var(--warn-bg); color:var(--warn-fg); border:1px solid var(--w
 /* password recovery (login window) */
 #forgot-open { display:block; margin:10px auto 0; }
 #reset-box h3 { margin:0 0 6px; }
-#reset-box #reset-send, #reset-box #reset-confirm { margin-top:12px; }
+#reset-box #reset-send { margin-top:12px; }
+#reset-box .reset-wait { margin-top:8px; font-variant-numeric:tabular-nums; }
+#reset-link-card h2 { margin:0 0 6px; }
+#reset-link-card #reset-confirm { margin-top:12px; }
+#reset-link-card #reset-again { margin-top:10px; }
 #reset-box .tg-btn { display:flex; margin-top:10px; }
 #reset-box .tg-btn[hidden] { display:none; }
 #reset-box #reset-back { margin-top:12px; }

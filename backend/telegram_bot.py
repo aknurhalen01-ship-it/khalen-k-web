@@ -64,24 +64,32 @@ REG_BAD = (
     "⚠️ Ссылка регистрации устарела или уже использована — начните регистрацию на сайте заново.\n"
     "⚠️ The sign-up link has expired or was already used — start the sign-up on the website again."
 )
-# Password recovery from the Khalen K login window (t.me/<bot>?start=reset_<one-time token>): in the user's language
-RESET_CODE = {
-    "kk": "🔑 <b>Khalen K</b>\n\nҚұпиясөзді қалпына келтіру коды: <code>{code}</code>\n\nОны сайтта жаңа құпиясөзбен бірге "
-          "енгізіңіз. Код 15 минут жарамды.\n\nЕгер сіз қалпына келтіруді сұрамаған болсаңыз, бұл хабарды елемеңіз.",
-    "ru": "🔑 <b>Khalen K</b>\n\nКод для восстановления пароля: <code>{code}</code>\n\nВведите его на сайте вместе с новым "
-          "паролем. Код действует 15 минут.\n\nЕсли вы не запрашивали восстановление, просто проигнорируйте это сообщение.",
-    "en": "🔑 <b>Khalen K</b>\n\nYour password recovery code: <code>{code}</code>\n\nEnter it on the website together with a "
-          "new password. The code is valid for 15 minutes.\n\nIf you did not ask for a recovery, just ignore this message.",
+# Password recovery v2 (t.me/<bot>?start=reset or /reset): a one-time link to this chat, in the user's language
+RESET_LINK = {
+    "kk": "🔑 <b>Khalen K</b>\n\nҚұпиясөзді ауыстыру сілтемесі (15 минут жарамды, бір рет қолданылады):\n{url}\n\n"
+          "Сілтеме құпиясөз енгізу терезесін бірден ашады.\nЕгер сіз қалпына келтіруді сұрамаған болсаңыз, бұл "
+          "хабарды елемеңіз — құпиясөз өзгермейді.",
+    "ru": "🔑 <b>Khalen K</b>\n\nСсылка для смены пароля (действует 15 минут, одноразовая):\n{url}\n\n"
+          "Ссылка сразу откроет окно ввода нового пароля.\nЕсли вы не запрашивали восстановление, просто "
+          "проигнорируйте это сообщение — пароль не изменится.",
+    "en": "🔑 <b>Khalen K</b>\n\nYour password reset link (valid for 15 minutes, one-time):\n{url}\n\n"
+          "The link opens the new-password form right away.\nIf you did not ask for a recovery, just ignore this "
+          "message — your password stays the same.",
+}
+RESET_WAIT = {
+    "kk": "⏳ Сілтеме жуырда жіберілді. Жаңасын {t} кейін сұрауға болады.",
+    "ru": "⏳ Ссылка уже отправлена недавно. Новую можно запросить через {t}.",
+    "en": "⏳ A link was sent recently. You can ask for a new one in {t}.",
 }
 RESET_NONE = {
     "kk": "⚠️ Бұл Telegram құпиясөзбен кіретін бірде-бір Khalen K аккаунтына расталмаған — қалпына келтіру мүмкін емес.",
     "ru": "⚠️ Этот Telegram не подтверждён ни в одном аккаунте Khalen K со входом по паролю — восстановление невозможно.",
     "en": "⚠️ This Telegram is not confirmed for any Khalen K account that signs in with a password — recovery is not possible.",
 }
-RESET_BAD = {
-    "kk": "⚠️ Қалпына келтіру сілтемесі ескірген немесе қолданылған — сайттан жаңасын алыңыз.",
-    "ru": "⚠️ Ссылка восстановления устарела или уже использована — получите новую на сайте.",
-    "en": "⚠️ The recovery link has expired or was already used — get a new one on the website.",
+RESET_OLD = {
+    "kk": "⚠️ Бұл қалпына келтіру сілтемесі ескірген. Сайттан немесе /reset командасымен жаңасын сұраңыз.",
+    "ru": "⚠️ Эта ссылка восстановления устарела. Запросите новую на сайте или командой /reset.",
+    "en": "⚠️ This recovery link is outdated. Ask for a new one on the website or with the /reset command.",
 }
 LANG_BUTTONS = {"kk": "🇰🇿 Қазақша", "ru": "🇷🇺 Русский", "en": "🇬🇧 English"}
 
@@ -261,13 +269,19 @@ async def handle_update(upd: dict, token: str, store) -> None:
         res = store.verify_registration(arg.strip()[len("reg_"):], chat_id)
         text = {"ok": REG_CONFIRMED, "taken": VERIFY_TAKEN}.get(res, REG_BAD)
         await send(token, chat_id, text, kb_langs() if res == "ok" and not current else None)
-    elif cmd == "/start" and arg.strip().startswith("reset_"):
-        # password recovery from the Khalen K login window: t.me/<bot>?start=reset_<one-time token>
-        res, code = store.reset_password(arg.strip()[len("reset_"):], chat_id)
+    elif cmd == "/reset" or (cmd == "/start" and arg.strip() == "reset"):
+        # password recovery v2: t.me/<bot>?start=reset or /reset -> a one-time 15-minute link to THIS chat only
+        if not private:
+            return
+        res, value = store.reset_link(chat_id)
         if res == "ok":
-            await send(token, chat_id, RESET_CODE[lang].format(code=code))
+            await send(token, chat_id, RESET_LINK[lang].format(url=value))
+        elif res == "wait":
+            await send(token, chat_id, RESET_WAIT[lang].format(t=f"{int(value) // 60:02d}:{int(value) % 60:02d}"))
         else:
-            await send(token, chat_id, (RESET_NONE if res == "none" else RESET_BAD)[lang])
+            await send(token, chat_id, RESET_NONE[lang])
+    elif cmd == "/start" and arg.strip().startswith("reset_"):
+        await send(token, chat_id, RESET_OLD[lang])      # a v1 link (6-digit codes) — no longer used
     elif cmd == "/start" and arg.strip().startswith("verify_"):
         # account confirmation from the Khalen K profile: t.me/<bot>?start=verify_<one-time token>
         res = store.verify_account(arg.strip()[len("verify_"):], chat_id)

@@ -384,8 +384,14 @@ check("Terms §1 (KZ / RU / EN): voluntary support under 42-VI, not a payment fo
       terms.count("DonationAlerts") == 3 and "не является оплатой услуг" in terms
       and "қызметтерге ақы төлеу болып табылмайды" in terms and "not a payment for services" in terms)
 check("legal documents: the same edition v2.8-2026 (no new consent), the clarification date shown",
-      app.CONSENT_VERSION == "v2.8-2026" and html.count("уточнения от 10.12.2026") == 2
-      and html.count("clarified 10.12.2026") == 2 and html.count("нақтылаулар 10.12.2026") == 2)
+      app.CONSENT_VERSION == "v2.8-2026" and html.count("уточнения от 12.12.2026") == 2
+      and html.count("clarified 12.12.2026") == 2 and html.count("нақтылаулар 12.12.2026") == 2)
+check("Terms §3 / Privacy §3 (KZ / RU / EN): password recovery by a one-time 15-minute link, no 6-digit code any more",
+      "одноразовый 6-значный код, действующий 15 минут" not in html and "разового 6-значного кода" not in html
+      and "6 санды код жібереді" not in html
+      and "6-digit code valid" not in html and html.count("одноразовую ссылку для смены пароля") == 1
+      and "бір реттік сілтеме жібереді" in html and "one-time password reset link" in html
+      and "отметка о времени отправки" in html and "жіберу уақыты туралы белгі" in html and "a mark of when it was sent" in html)
 check("«Support»: the warm accent lives in app.css only", ".nav-support" in css and ".support-btn" in css)
 
 print(f"\n{'FAILED: ' + ', '.join(fails) if fails else 'all under-revision switch checks passed'}")
