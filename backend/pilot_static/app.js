@@ -10,7 +10,8 @@
       sending: "Обрабатываю…", cleared: "История удалена.", confirm: "Удалить всю историю этого диалога с сервера? Отменить нельзя.",
       mismatch: "Ключ в этом браузере не подходит к сохранённой сессии. Начать новую?", err: "Ошибка: ", pii: "скрыто личных данных: ",
       copy: "Копировать", copied: "Скопировано", draft: "Черновик документа", art: "ст.", open: "Текст на adilet.zan.kz",
-      highlight: "Открыть и подсветить в Әділет ↗", article: "Вся статья" },
+      highlight: "Открыть и подсветить в Әділет ↗", article: "Вся статья",
+      think: ["Разбираю детали ситуации…", "Проверяю нормы по 6 кодексам РК (Әділет)…", "Собираю план действий…"] },
     kz: { tag: "ҚР 6 кодексі (Әділет) · ЖИ-сыз", title: "Заң SOS",
       lead: "Не болғанын айтыңыз — қадамдарды ұсынып, Әділет базасынан ӘРПК, АК, ӘҚБтК, Еңбек кодексі, Неке және отбасы кодексі мен ҚК нақты нормаларын көрсетемін. ЖИ-сыз және сыртқы сервистерсіз. Заң кеңесі емес.",
       privacy: "Жеке деректер сақталар алдында жасырылады. Тарих шифрланған түрде мерзімсіз сақталады; кілт тек осы браузерде — онсыз жазбаны ешкім, сервер де оқи алмайды. Браузер деректерін тазаласаңыз, тарих қолжетімсіз болады.",
@@ -18,7 +19,8 @@
       sending: "Өңделуде…", cleared: "Тарих жойылды.", confirm: "Осы диалогтың бүкіл тарихын серверден жою керек пе? Қайтару мүмкін емес.",
       mismatch: "Осы браузердегі кілт сақталған сессияға сәйкес келмейді. Жаңасын бастау керек пе?", err: "Қате: ", pii: "жасырылған жеке деректер: ",
       copy: "Көшіру", copied: "Көшірілді", draft: "Құжат жобасы", art: "бап", open: "adilet.zan.kz мәтіні",
-      highlight: "Әділетте ашып, белгілеу ↗", article: "Бүкіл бап" }
+      highlight: "Әділетте ашып, белгілеу ↗", article: "Бүкіл бап",
+      think: ["Жағдайдың егжей-тегжейін талдаймын…", "ҚР 6 кодексі бойынша нормаларды тексеремін (Әділет)…", "Әрекет жоспарын құрастырамын…"] }
   };
   var lang = localStorage.getItem(LS_LANG) === "kz" ? "kz" : "ru";
   var busy = false;
@@ -122,19 +124,29 @@
     return box;
   }
 
-  function render(history) {
+  function render(history, animate) {
     var log = $("log"); log.textContent = "";
-    (history || []).forEach(function (m) {
+    var n = (history || []).length;
+    (history || []).forEach(function (m, i) {
       var b = el("div", "msg " + (m.r === "u" ? "u" : "a"));
+      if (animate && i === n - 1 && m.r === "a") b.classList.add("reveal");
       var body = el("div", m.r === "u" && m.t.length > 400 ? "long" : null, m.t); b.appendChild(body);
       if (m.pii) b.appendChild(el("span", "meta", T[lang].pii + m.pii));
-      if (m.c && m.c.length) { var cs = el("div", "cards"); m.c.forEach(function (c) { cs.appendChild(renderCard(c)); }); b.appendChild(cs); }
+      if (m.c && m.c.length) {
+        var cs = el("div", "cards");
+        m.c.forEach(function (c, k) {
+          var card = renderCard(c);
+          if (animate && i === n - 1) card.classList.add("reveal", "d" + Math.min(k + 1, 4));   // cards follow the text one by one
+          cs.appendChild(card);
+        });
+        b.appendChild(cs);
+      }
       if (m.d) b.appendChild(renderDraft(m.d));
       log.appendChild(b);
     });
     var last = history && history.length ? history[history.length - 1] : null;
     renderOptions(last && last.r === "a" ? last.o : []);
-    var lastMsg = log.lastElementChild; if (lastMsg) lastMsg.scrollIntoView({ block: "start" });
+    var lastMsg = log.lastElementChild; if (lastMsg) lastMsg.scrollIntoView({ block: "start", behavior: animate ? "smooth" : "auto" });
   }
   function renderOptions(opts) {
     var box = $("opts"); box.textContent = "";
@@ -153,11 +165,38 @@
     });
   }
 
+  // «Thinking»: the user's bubble at once, then 1.4–2.2 s (by the length of the request) of changing statuses while the
+  // request runs in parallel; the answer and its cards then fade in. The server answer is never delayed beyond that.
+  function thinking(text) {
+    var log = $("log");
+    log.appendChild(el("div", "msg u", text));
+    var b = el("div", "msg a thinking"); b.setAttribute("role", "status"); b.setAttribute("aria-live", "polite");
+    var dots = el("span", "dots"); dots.setAttribute("aria-hidden", "true");
+    for (var i = 0; i < 3; i++) dots.appendChild(el("i"));
+    var line = el("span", "think-line", T[lang].think[0]);
+    b.appendChild(dots); b.appendChild(line); log.appendChild(b);
+    b.scrollIntoView({ block: "end", behavior: "smooth" });
+    renderOptions([]);
+    var total = Math.round(1400 + Math.min(800, text.length * 9)), timers = [];
+    [1, 2].forEach(function (k) {
+      timers.push(setTimeout(function () {
+        line.classList.remove("swap"); void line.offsetWidth; line.classList.add("swap");
+        line.textContent = T[lang].think[k];
+      }, Math.round(total * k / 3)));
+    });
+    return { done: new Promise(function (res) { setTimeout(res, total); }),
+             stop: function () { timers.forEach(clearTimeout); if (b.parentNode) b.parentNode.removeChild(b); } };
+  }
+
   function send(text) {
     if (busy) return;
-    busy = true; status(T[lang].sending);
-    post("/api/pilot/step", { sid: localStorage.getItem(LS_SID), key: key(), message: text || "", lang: lang }).then(function (j) {
+    busy = true;
+    var th = text ? thinking(text) : null;
+    if (!th) status(T[lang].sending);
+    var req = post("/api/pilot/step", { sid: localStorage.getItem(LS_SID), key: key(), message: text || "", lang: lang });
+    Promise.all([req, th ? th.done : null]).then(function (r) { return r[0]; }).then(function (j) {
       busy = false; status("");
+      if (th) th.stop();
       if (j._status === 409) {
         if (confirm(T[lang].mismatch)) { localStorage.removeItem(LS_SID); send(""); }
         return;
@@ -166,8 +205,8 @@
       localStorage.setItem(LS_SID, j.sid);
       if (j.key) localStorage.setItem(LS_KEY, j.key);
       if (text) $("msg").value = "";
-      render(j.history);
-    }).catch(function (e) { busy = false; status(T[lang].err + e); });
+      render(j.history, !!th);
+    }).catch(function (e) { busy = false; if (th) th.stop(); status(T[lang].err + e); });
   }
 
   document.addEventListener("DOMContentLoaded", function () {

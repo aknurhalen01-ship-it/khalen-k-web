@@ -1,7 +1,11 @@
 """«Законодательный SOS» — the /pilot-agent assistant: no LLM, no external API, stdlib only.
 
-* Situations (rude seller, police, unpaid salary, a brush-off from the akimat, alimony, fraud …) are
-  recognised by RU/KZ keyword patterns; anything else goes to a free search over all six codes.
+* Slots: topic (a ready scenario), subject (who / which sphere), action (insult, refusal, delay, fine …),
+  who («врач»), facts (evidence, dates, amounts, place) extracted from the text — never asked again.
+  A new subject or a reset phrase («другая ситуация», «новая тема», «басқа жағдай» …) archives the slots.
+* Ready scenarios (seller, police, salary, akimat, alimony, fraud, damage); any other sphere (a doctor,
+  a school, a bank …) gets the universal mode: support + 3 personal steps + legal bridges (sphere + action
+  -> named articles) and FTS5 hits that pass a confidence gate; no gate passed -> an honest clarifying question.
 * The answer is human first: a line of support, then 2–3 steps «what to do right now», then the norms.
 * Norms come from data/codes_rk.db (built by sync_codes.py from adilet.zan.kz): SQLite FTS5 bm25()
   over stemmed sub-points, so a card quotes the very sub-point / note, not just an article number,
@@ -83,7 +87,9 @@ def db_ready() -> bool:
 
 SYN = [(r"ущерб", "вред ущерб"), (r"затопил|залил", "вред имуществу причинение вреда"), (r"зарплат", "заработная плата"),
        (r"мошенник", "мошенничество"), (r"начальник|босс", "работодатель"), (r"уволил|увольнен", "расторжение трудового договора"),
-       (r"нахамил|нагрубил|хамств|грубост", "оскорбление"), (r"соседи?\b", ""), (r"кредит", "заем кредит")]
+       (r"нахамил|нагрубил|хамств|грубост|хамил|оскорб|унизил|обозвал|қорла|балағат", "оскорбление унижение чести достоинства"),
+       (r"врач|больниц|поликлиник|медсестр|дәрігер|аурухана|емхана", "медицинской помощи медицинский работник"),
+       (r"соседи?\b", ""), (r"кредит", "заем кредит")]
 
 
 def expand(query: str) -> str:
@@ -310,22 +316,153 @@ OFFER = {
     "alimony_app": ("Заявление на алименты", "Алимент туралы өтініш"),
     "claim_damage": ("Претензия о возмещении ущерба", "Зиянды өтеу туралы талап-арыз"),
     "appk_check": ("Проверить ответ госоргана по шагам", "Мемлекеттік орган жауабын қадамдап тексеру"),
+    "complaint_general": ("Черновик жалобы руководству", "Басшылыққа шағым жобасы"),
     "other": ("Другая ситуация", "Басқа жағдай"),
 }
-_EXIT = re.compile(r"^\s*(другая ситуация|другой вопрос|сменить тему|выход|стоп|назад|в начало|басқа жағдай|басқа сұрақ|шығу|артқа)\s*[.!]?\s*$", re.I)
-_RESTART = re.compile(r"^\s*(заново|сначала|новое дело|басынан|жаңа іс)\s*[.!]?\s*$", re.I)
-_NO = re.compile(r"^\s*(нет|пока нет|не надо|не нужно|жоқ|әзірге жоқ|керек емес)\b", re.I)
-_YES = re.compile(r"^\s*(да|давай|давайте|хочу|ок|ok|иә|ия|йә|жарайды|тексерейік)\b", re.I)
+# ---------------------------------------------------------------- slots: subject / action / facts
+# the subject / sphere of a message; a new one, different from the session's, archives the old slots
+SUBJECTS = {
+    "consumer": r"продав|магазин|кассир|товар|покупк|покупател|маркетплейс|\bчек\b|сатушы|дүкен|тауар",
+    "police": r"полиц|патрул|гаишник|участков|инспектор|протокол|штраф|задержал|задержан|айыппұл|хаттама",
+    "salary": r"зарплат|заработн|работодател|начальник|уволил|увольн|отпускн|жалақы|еңбекақы|жұмыс беруші|жұмыстан",
+    "akimat": r"акимат|аким\b|госорган|гос\.? орган|министерств|чиновник|управлени\w* (образ|земел|жкх|соц)|eotinish|е-?отиниш|"
+              r"отписк|әкімдік|мемлекеттік орган|жолданым",
+    "alimony": r"алимент|развод|бывш\w* (муж|жена)|ажырас|бала\w* асырау",
+    "fraud": r"мошен|развели|списали деньги|сообщил\w* код|фишинг|алаяқ",
+    "damage": r"затопил|залил|ущерб|\bдтп\b|повредил|разбил\w* (машин|окно)|зиян|су басты",
+    # spheres without a ready scenario: the universal FTS5 mode (+ legal bridges)
+    "medical": r"врач|больниц|поликлиник|медсестр|скорая|терапевт|хирург|стоматолог|пациент|медицин|дәрігер|аурухана|емхана",
+    "education": r"школ|учител|детск\w* сад|садик|колледж|университет|мектеп|мұғалім|балабақша",
+    "bank": r"банк|кредит|коллектор|микрокредит|займ|несие",
+    "housing": r"\bкск\b|\bоси\b|коммунал|жкх|управляющ\w* компан|арендодател|пәтер иелері",
+}
+# who (nominative) — woven into the steps, e.g. «что именно сказал врач в больнице»
+WHO = [(r"\b(врач\w*|доктор\w*|медсестр\w*|терапевт\w*|хирург\w*|стоматолог\w*|дәрігер\w*)", "medical"),
+       (r"\b(продав\w*|кассир\w*|менеджер\w*|охранник\w*|сатушы\w*)", "consumer"),
+       (r"\b(полицейск\w*|патрульн\w*|участков\w*|инспектор\w*|полиция\w*)", "police"),
+       (r"\b(работодател\w*|начальник\w*|директор\w*|руководител\w*|жұмыс беруші)", "salary"),
+       (r"\b(аким\w*|чиновник\w*|госорган\w*|әкім\w*)", "akimat"),
+       (r"\b(учител\w*|воспитател\w*|мұғалім\w*)", "education")]
+NOMINATIVE = {"врача": "врач", "врачом": "врач", "врачи": "врачи", "доктора": "доктор", "медсестры": "медсестра", "медсестрой": "медсестра",
+              "продавца": "продавец", "продавцом": "продавец", "продавщица": "продавщица", "продавщицы": "продавщица",
+              "кассира": "кассир", "кассиром": "кассир", "полицейского": "полицейский", "полицейским": "полицейский",
+              "полицейские": "полицейские", "работодателя": "работодатель", "работодателем": "работодатель",
+              "начальника": "начальник", "начальником": "начальник", "директора": "директор", "акима": "аким",
+              "чиновника": "чиновник", "учителя": "учитель", "учителем": "учитель", "инспектора": "инспектор"}
+WHO_DEFAULT = {"medical": ("врач", "дәрігер"), "consumer": ("продавец", "сатушы"), "police": ("сотрудник полиции", "полиция қызметкері"),
+               "salary": ("работодатель", "жұмыс беруші"), "akimat": ("госорган", "мемлекеттік орган"),
+               "alimony": ("второй родитель", "екінші ата-ана"), "fraud": ("мошенники", "алаяқтар"),
+               "damage": ("виновник", "кінәлі"), "education": ("сотрудник школы", "мектеп қызметкері"),
+               "bank": ("банк", "банк"), "housing": ("КСК/ОСИ", "ПИК/ОСИ")}
+_PLACE = re.compile(r"\b(в|во|на)\s+(больниц\w*|поликлиник\w*|клиник\w*|магазин\w*|супермаркет\w*|рынк\w*|школ\w*|детсад\w*|"
+                    r"банк\w*|акимат\w*|отделени\w*|ЦОН\w*|цон\w*|офис\w*|аптек\w*|кафе|ресторан\w*|работ\w*)", re.I)
+# what happened — words of support + the slot «action»
+ACTS = [
+    ("insult", r"нагруб|оскорб|хамил|нахамил|хамств|унизил|обозвал|накричал|грубил|грубост|қорла|дөрекі|балағат",
+     ("грубость и оскорбление", "дөрекілік пен қорлау"),
+     ("Мне очень жаль, что с вами так обошлись. Грубость и оскорбления недопустимы, кто бы их ни допустил, — и вы вправе "
+      "требовать уважительного отношения.", "Сізге осылай қарағаны үшін қатты өкінемін. Дөрекілік пен қорлауға жол берілмейді — "
+      "сіз құрметпен қарауды талап етуге құқылысыз.")),
+    ("violence", r"удар|избил|побо|толкнул|ұрды|соққы", ("применение силы", "күш қолдану"),
+     ("Мне очень жаль, что так случилось. Ваше здоровье и безопасность сейчас важнее всего: если есть травмы — сначала "
+      "к врачу, это же станет доказательством.", "Осындай жағдай болғанына қатты өкінемін. Қазір денсаулығыңыз бен қауіпсіздігіңіз "
+      "маңызды: жарақат болса — алдымен дәрігерге.")),
+    ("negligence", r"халатн|неправильн\w* леч|ошибк\w* (врач|лечен)|навредил|не оказал\w* помощ|салғырт",
+     ("небрежность", "салғырттық"),
+     ("Сочувствую — когда страдает здоровье из-за чужой небрежности, это особенно тяжело. Закон даёт способы это оспорить.",
+      "Түсінемін — біреудің салғырттығынан денсаулық зардап шекканда өте ауыр. Заң мұны дауласудың жолдарын береді.")),
+    ("delay", r"задерж|не плат|не выплач|не заплат|кешіктір|төлемей", ("задержка выплаты", "төлемді кешіктіру"),
+     ("Понимаю, как это выматывает — ждать своих же денег. Вы ничего не просите сверх положенного.",
+      "Өз ақшаңызды күту қаншалықты шаршататынын түсінемін. Сіз артық ештеңе сұрап отырған жоқсыз.")),
+    ("fine", r"штраф|протокол|айыппұл|хаттама", ("штраф / протокол", "айыппұл / хаттама"),
+     ("Понимаю, несправедливый штраф или протокол — это неприятно. Их можно и нужно оспаривать, если вы не согласны.",
+      "Түсінемін, әділетсіз айыппұл не хаттама — жағымсыз. Келіспесеңіз, оларға шағым жасауға болады.")),
+    ("refusal", r"отказал|отказыва|не принял|не приняли|не хотят|бас тарт", ("отказ", "бас тарту"),
+     ("Понимаю, отказ без объяснений очень выбивает из колеи. Давайте разберёмся, на что вы имеете право.",
+      "Түсінемін, түсіндірусіз бас тарту ренжітеді. Қандай құқығыңыз бар екенін анықтайық.")),
+    ("threat", r"угрож|запуга|қорқыт", ("угрозы", "қорқыту"),
+     ("Угрозы — это серьёзно, и вы правильно делаете, что не молчите. Сначала позаботьтесь о своей безопасности.",
+      "Қорқыту — маңызды мәселе, үндемей қалмағаныңыз дұрыс. Алдымен қауіпсіздігіңізді ойлаңыз.")),
+]
+# facts the user already gave: never ask about them again
+EVIDENCE = [("аудиозапись", "аудиожазба", r"аудио|диктофон|запис\w* (разговор|на телефон)|записал|жазып ал|аудиожазба"),
+            ("видео", "бейне", r"видео|камер\w* (наблюд|видео)|бейне"),
+            ("свидетели", "куәгерлер", r"свидетел|очевид|куәгер|куә\b"),
+            ("фото", "фото", r"фото|снимк|сфотограф|сурет"),
+            ("скриншоты", "скриншоттар", r"скрин|скриншот"),
+            ("чек", "чек", r"\bчек\w*|квитанц|кассов\w* чек"),
+            ("договор", "шарт", r"договор|\bшарт\b|контракт"),
+            ("акт", "акт", r"\bакт\b|\bакта\b|\bактом\b"),
+            ("справка", "анықтама", r"справк|анықтама|медзаключ|заключени"),
+            ("переписка", "хат алмасу", r"переписк|сообщени\w* в (whatsapp|ватсап|телеграм)|чат\w*")]
+_AMOUNT = re.compile(r"(\d[\d\s]{0,12}(?:[.,]\d+)?)\s*(тг|тенге|теңге|₸|тыс\w*|млн\w*|руб\w*)", re.I)
+_DATE_HINT = re.compile(r"\b\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b|\b\d{1,2}\s+(январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|"
+                        r"октябр|ноябр|декабр)\w*|\b(вчера|сегодня|позавчера|на прошлой неделе|в прошлом месяце|кеше|бүгін)\b", re.I)
+_NEXT = re.compile(r"что делать дальше|что дальше|а дальше|дальше что|как быть|что теперь|куда (обратиться|идти|жаловаться)|"
+                   r"не әрі қарай|енді не істеу|қайда жүгіну", re.I)
 
 
 def detect(text: str):
+    """The subject / sphere of the message (a key of SUBJECTS) or None."""
     low = norm_text(text)
     best, score = None, 0
-    for name, sc in S.items():
-        n = len(re.findall(sc["rx"], low))
+    for name, rx in SUBJECTS.items():
+        n = len(re.findall(rx, low))
         if n > score:
             best, score = name, n
     return best
+
+
+def detect_act(text: str):
+    low = norm_text(text)
+    for name, rx, label, words in ACTS:
+        if re.search(rx, low):
+            return name
+    return None
+
+
+def act_info(name):
+    for n, rx, label, words in ACTS:
+        if n == name:
+            return label, words
+    return None, None
+
+
+def extract_who(text: str, subject):
+    low = norm_text(text)
+    for rx, subj in WHO:
+        m = re.search(rx, low)
+        if m:
+            w = m.group(1)
+            return NOMINATIVE.get(w, w)
+    return None
+
+
+def extract_facts(text: str, lang: str) -> dict:
+    low = norm_text(text)
+    ev = [L(lang, ru, kz) for ru, kz, rx in EVIDENCE if re.search(rx, low)]
+    amounts = [" ".join(m.group(0).split()) for m in _AMOUNT.finditer(text)]
+    dates = [m.group(0) for m in _DATE_HINT.finditer(text)]
+    place = _PLACE.search(text)
+    return {"evidence": ev, "amounts": amounts, "dates": dates, "place": place.group(0).lower() if place else None}
+
+
+def merge_facts(old: dict, new: dict) -> dict:
+    out = dict(old or {})
+    for k in ("evidence", "amounts", "dates"):
+        out[k] = list(dict.fromkeys((out.get(k) or []) + (new.get(k) or [])))
+    if new.get("place"):
+        out["place"] = new["place"]
+    return out
+
+
+# soft reset: these substrings anywhere in the message, not only the exact button text
+_RESET = re.compile(r"другая ситуация|другой вопрос|новая ситуация|новая тема|сменить тему|не про товар|не продав|\bсброс|"
+                    r"\bзаново\b|в начало|басқа жағдай|басқа сұрақ|жаңа сұрақ|жаңа тақырып|басынан", re.I)
+_EXIT = re.compile(r"^\s*(выход|стоп|назад|шығу|артқа)\s*[.!]?\s*$", re.I)
+_RESTART = re.compile(r"^\s*(заново|сначала|новое дело|басынан|жаңа іс)\s*[.!]?\s*$", re.I)
+_NO = re.compile(r"^\s*(нет|пока нет|не надо|не нужно|жоқ|әзірге жоқ|керек емес)\b", re.I)
+_YES = re.compile(r"^\s*(да|давай|давайте|хочу|ок|ok|иә|ия|йә|жарайды|тексерейік)\b", re.I)
 
 
 def offer_by_text(text: str, lang: str):
@@ -336,6 +473,41 @@ def offer_by_text(text: str, lang: str):
     return None
 
 
+# ---------------------------------------------------------------- legal bridges: (sphere, action) -> norms + where to go
+# Articles are named directly (checked in codes_rk.db): the best sub-point inside each is picked by FTS5.
+BRIDGES = {
+    ("medical", "insult"): ([("uk", "131"), ("gk", "951")],
+                            ("руководству медорганизации (главврачу) и в Минздрав РК (Комитет медицинского и фармацевтического "
+                             "контроля) — через eOtinish", "медициналық ұйым басшылығына (бас дәрігерге) және ҚР Денсаулық сақтау "
+                             "министрлігіне — eOtinish арқылы")),
+    ("medical", "negligence"): ([("koap", "80"), ("uk", "317"), ("gk", "951")],
+                                ("руководству медорганизации и в Минздрав РК (Комитет медицинского и фармацевтического контроля) — через eOtinish",
+                                 "медициналық ұйым басшылығына және ҚР Денсаулық сақтау министрлігіне — eOtinish арқылы")),
+    ("medical", "refusal"): ([("koap", "80"), ("gk", "951")],
+                             ("руководству медорганизации и в Минздрав РК — через eOtinish", "медұйым басшылығына және ДСМ-ге — eOtinish арқылы")),
+    ("salary", "delay"): ([("tk", "113"), ("koap", "87")],
+                          ("в государственную инспекцию труда (местный исполнительный орган по труду) — через eOtinish",
+                           "мемлекеттік еңбек инспекциясына — eOtinish арқылы")),
+    ("consumer", "insult"): ([("gk", "428"), ("koap", "190"), ("uk", "131")],
+                             ("руководству магазина и в департамент по защите прав потребителей — через eOtinish",
+                              "дүкен басшылығына және тұтынушылар құқығын қорғау департаментіне — eOtinish арқылы")),
+    ("police", "insult"): ([("uk", "131"), ("uk", "362")],
+                           ("в вышестоящий орган полиции или в прокуратуру — через eOtinish", "жоғары тұрған полиция органына немесе прокуратураға — eOtinish арқылы")),
+    ("police", "fine"): ([("koap", "826-1")],
+                         ("в вышестоящий орган или в суд — в установленный срок", "жоғары тұрған органға немесе сотқа — белгіленген мерзімде")),
+    ("education", "insult"): ([("uk", "131"), ("gk", "951")],
+                              ("директору учреждения и в управление образования — через eOtinish", "мекеме директорына және білім басқармасына — eOtinish арқылы")),
+    ("medical", "violence"): ([("uk", "317"), ("gk", "951")],
+                              ("в полицию (при травме — сначала медосвидетельствование) и в Минздрав РК — через eOtinish",
+                               "полицияға (жарақат болса — алдымен медициналық куәландыру) және ДСМ-ге — eOtinish арқылы")),
+    ("police", "violence"): ([("uk", "362"), ("gk", "951")],
+                             ("в прокуратуру (при травме — сначала медосвидетельствование)", "прокуратураға (жарақат болса — алдымен медициналық куәландыру)")),
+    (None, "insult"): ([("uk", "131"), ("gk", "951")],
+                       ("руководителю организации, где это произошло, — письменно или через eOtinish",
+                        "болған ұйымның басшысына — жазбаша немесе eOtinish арқылы")),
+}
+CONF_MIN_MATCH, CONF_MIN_RATIO = 2, 0.2      # confidence gate for free FTS5 hits
+
 # ---------------------------------------------------------------- document templates (placeholders, no PII)
 def _refs(st, lang, codes=None) -> str:
     cards = [c for c in st.get("last_norms", []) if not codes or c["code"] in codes]
@@ -343,7 +515,8 @@ def _refs(st, lang, codes=None) -> str:
 
 
 REF_CODES = {"claim_seller": ["gk", "koap"], "salary_claim": ["tk", "koap"], "police_statement": ["uk", "gk"],
-             "police_complaint": ["koap"], "alimony_app": ["kobs"], "claim_damage": ["gk"], "eotinish": None}
+             "police_complaint": ["koap"], "alimony_app": ["kobs"], "claim_damage": ["gk"],
+             "complaint_general": None, "eotinish": None}
 
 
 def template(kind: str, st: dict, lang: str) -> dict:
@@ -351,6 +524,14 @@ def template(kind: str, st: dict, lang: str) -> dict:
     ph = L(lang, "[Ф.И.О., адрес, телефон — впишите сами, сервис их не хранит]",
            "[Т.А.Ә., мекенжай, телефон — өзіңіз жазыңыз, сервис оларды сақтамайды]")
     date_sig = L(lang, "Дата: ____________   Подпись: ____________", "Күні: ____________   Қолы: ____________")
+    f = st.get("facts") or {}
+    fplace = f.get("place") or ""
+    who_ru = who_kz = _who(st, lang) if st.get("subject") else "[сотрудник]"
+    act = act_info(st.get("action"))[0]
+    what_ru, what_kz = (act if act else ("нарушение моих прав", "құқығымды бұзу"))
+    ev_list_ru = ", ".join(f.get("evidence") or [])
+    ev_ru = f" Подтверждение: {ev_list_ru} (прилагается)." if ev_list_ru else ""
+    ev_kz = f" Дәлел: {ev_list_ru} (қоса беріледі)." if ev_list_ru else ""
     T = {
         "claim_seller": L(lang,
             f"Руководителю [наименование продавца, адрес магазина]\nот {ph}\n\nПРЕТЕНЗИЯ\n\n[Дата] я приобрёл(а) [товар] за [сумма] тенге "
@@ -403,6 +584,16 @@ def template(kind: str, st: dict, lang: str) -> dict:
             f"[не болды — пәтерді су басу, мүлікті бүлдіру]. Зиян [ПИК/ОСИ актісі, фото, бейне] арқылы тіркелді және [сома] теңгені "
             f"құрайды.\n\n({refs}) негізінде [күні] дейін [сома] теңге зиянды өтеуді сұраймын.\n\nКері жағдайда сотқа жүгінемін.\n\n"
             f"Қосымшалар: акт, фото, смета.\n{date_sig}"),
+        "complaint_general": L(lang,
+            f"Руководителю [наименование организации / учреждения{', ' + fplace if fplace else ''}]\nот {ph}\n\nЖАЛОБА\n\n"
+            f"[Дата, время] {who_ru} [имя или должность — если известны] допустил(а) {what_ru}: [что именно было сказано или сделано]. "
+            f"Это нарушает мои права ({refs}).{ev_ru}\n\nПрошу:\n1) провести проверку изложенных фактов;\n2) принять меры к "
+            f"виновному сотруднику;\n3) сообщить мне о результатах письменно в установленный законом срок.\n\nПриложения: "
+            f"[{ev_list_ru or 'запись, скриншоты, контакты свидетелей'}].\n{date_sig}",
+            f"[Ұйымның / мекеменің атауы] басшысына\n{ph}\n\nШАҒЫМ\n\n[Күні, уақыты] {who_kz} [аты не лауазымы] {what_kz} "
+            f"көрсетті: [не айтылды немесе істелді]. Бұл менің құқықтарымды бұзады ({refs}).{ev_kz}\n\nСұраймын:\n1) фактілерді "
+            f"тексеру;\n2) кінәлі қызметкерге шара қолдану;\n3) нәтижесін заңда белгіленген мерзімде жазбаша хабарлау.\n\n"
+            f"Қосымшалар: [{ev_list_ru or 'жазба, скриншоттар, куәгерлер'}].\n{date_sig}"),
         "alimony_app": L(lang,
             f"В [районный суд / суд №2 города]\nВзыскатель: {ph}\nДолжник: [Ф.И.О., адрес, место работы — впишите сами]\n\n"
             f"ЗАЯВЛЕНИЕ\nо выдаче судебного приказа о взыскании алиментов\n\nОт брака (отношений) с должником имеется ребёнок "
@@ -451,8 +642,8 @@ def _offer_opts(keys, lang):
 
 
 def new_state(lang: str) -> dict:
-    st = {"v": 2, "lang": lang, "mode": "sos", "topic": None, "stage": "listen", "history": [], "created": int(time.time()),
-          "last_norms": []}
+    st = {"v": 3, "lang": lang, "mode": "sos", "topic": None, "subject": None, "action": None, "who": None, "facts": {},
+          "stage": "listen", "history": [], "created": int(time.time()), "last_norms": [], "archive": []}
     _say(st, L(lang, "Здравствуйте! Я «Законодательный SOS»: помогаю разобраться в ситуации по 6 кодексам РК прямо из базы "
                      "Әділет — без ИИ и внешних сервисов.\n\nРасскажите своими словами, что случилось. Например: «продавец нагрубил "
                      "при возврате товара», «задерживают зарплату», «акимат прислал отписку».",
@@ -481,12 +672,23 @@ def _norms_for(topic, user_text, lang) -> list[dict]:
 
 def _answer_topic(st, topic, text, lang) -> dict:
     sc = S[topic]
+    _fill_slots(st, text, lang, topic)
     st["topic"], st["stage"] = topic, "asked"
     hits = _norms_for(topic, text, lang)
+    bridge = _bridge_for(topic, st.get("action"))
+    st["bridge"] = [topic, st.get("action")] if bridge else None
+    if bridge:                                       # the bridge's articles go first; scenario points kept where they coincide
+        by_art = {(h["code"], h["num"]): h for h in hits}
+        pinned = [by_art.get((c, n)) or unit_in_article(c, n, text, lang) for c, n in bridge[0]]
+        pinned = [h for h in pinned if h]
+        keys = {(h["code"], h["num"]) for h in pinned}
+        hits = (pinned + [h for h in hits if (h["code"], h["num"]) not in keys])[:3]
     cards = [norm_card(h, lang) for h in hits]
     st["last_norms"] = cards
     steps = "\n".join(f"{i}. {L(lang, *s)}" for i, s in enumerate(sc["steps"], 1))
-    reply = (L(lang, *sc["hello"]) + "\n\n" + L(lang, "Что можно сделать прямо сейчас:", "Дәл қазір не істеуге болады:") + "\n" + steps
+    known = _facts_line(st, lang)
+    reply = (L(lang, *sc["hello"]) + "\n\n" + (L(lang, f"Я учёл: {known}.\n\n", f"Ескердім: {known}.\n\n") if known else "")
+             + L(lang, "Что можно сделать прямо сейчас:", "Дәл қазір не істеуге болады:") + "\n" + steps
              + ("\n\n" + L(lang, "Нормы с точной цитатой — ниже; кнопка откроет Әділет и подсветит нужный подпункт.",
                            "Нақты дәйексөзі бар нормалар — төменде; түйме Әділетті ашып, қажетті тармақшаны белгілейді.") if cards else
                 "\n\n" + L(lang, "(База кодексов сейчас недоступна — нормы покажу, когда она обновится.)",
@@ -497,9 +699,9 @@ def _answer_topic(st, topic, text, lang) -> dict:
 
 
 def _answer_free(st, text, lang) -> dict:
-    hits = search_units(text, None, lang, k=4)
+    hits = [h for h in search_units(text, None, lang, k=6) if confident(h, text)][:3]   # confidence gate
     if lang == "kz" and len(hits) < 2:
-        hits += search_units(text, None, "ru", k=3 - len(hits))
+        hits += [h for h in search_units(text, None, "ru", k=4) if confident(h, text)][:3 - len(hits)]
     st["topic"], st["stage"] = None, "free"
     cards = [norm_card(h, "ru" if h["url"].startswith("https://adilet.zan.kz/rus/") else lang) for h in hits]
     st["last_norms"] = cards
@@ -513,6 +715,206 @@ def _answer_free(st, text, lang) -> dict:
                         "ваши права и что именно произошло.",
                   "Әзірге сәйкес нормалар таппадым. Жағдайды толығырақ сипаттаңызшы — кім, не болды.")
     return _say(st, reply, cards, _offer_opts(["eotinish", "other"], lang))
+
+
+def unit_in_article(code: str, num: str, query: str, lang: str):
+    """The live sub-point of a named article that best matches the user's words (bridges name articles, not points)."""
+    if not db_ready():
+        return None
+    conn = _db()
+    try:
+        rows = conn.execute(
+            "SELECT u.id, u.code, u.kind, u.label, u.text, u.url, u.phrase, u.amendments, a.num, a.title, a.url, a.last_amended "
+            "FROM units u JOIN articles a ON a.id = u.article_id WHERE a.code = ? AND a.lang = ? AND a.num = ? "
+            "AND a.is_repealed = 0 AND u.is_repealed = 0 ORDER BY u.seq",
+            (code, "kaz" if lang == "kz" else "rus", str(num))).fetchall()
+    finally:
+        conn.close()
+    if not rows:
+        return None
+    want = set(tokens(query))                   # the user's own words only: synonyms would drag in side points
+    best = max(rows, key=lambda r: (len(want & set(tokens(r[9] + " " + r[4]))), -rows.index(r)))
+    return {"uid": best[0], "code": best[1], "kind": best[2], "label": best[3], "text": best[4], "url": best[5], "phrase": best[6],
+            "amend": best[7], "num": best[8], "title": best[9], "article_url": best[10], "amended": best[11], "score": 0.0}
+
+
+def confident(hit: dict, text: str, min_own: int = 1) -> bool:
+    """Confidence gate: the sub-point must share enough of the user's own words (not only synonyms we added)."""
+    own = set(tokens(text))
+    if not own:
+        return False
+    have = set(tokens(hit["title"] + " " + hit["text"]))
+    wide = set(tokens(expand(text)))
+    m_own, m_all = len(own & have), len(wide & have)
+    return m_own >= min_own and m_all >= CONF_MIN_MATCH and m_all / max(len(wide), 1) >= CONF_MIN_RATIO
+
+
+def _archive(st):
+    """Archive the current slots (labels only, no text) and start from scratch."""
+    if st.get("subject") or st.get("topic"):
+        arc = st.setdefault("archive", [])
+        arc.append({"topic": st.get("topic"), "subject": st.get("subject"), "action": st.get("action"), "ts": int(time.time())})
+        del arc[:-5]
+    st.update(mode="sos", topic=None, subject=None, action=None, who=None, facts={}, stage="listen", last_norms=[], bridge=None)
+
+
+def _who(st, lang):
+    w = st.get("who")
+    if w:
+        return w
+    d = WHO_DEFAULT.get(st.get("subject") or "")
+    return L(lang, *d) if d else L(lang, "сотрудник", "қызметкер")
+
+
+def _facts_line(st, lang):
+    f = st.get("facts") or {}
+    parts = []
+    if f.get("evidence"):
+        parts.append(", ".join(f["evidence"]))
+    if f.get("dates"):
+        parts.append(L(lang, "дата: ", "күні: ") + ", ".join(f["dates"]))
+    if f.get("amounts"):
+        parts.append(L(lang, "сумма: ", "сома: ") + ", ".join(f["amounts"]))
+    return "; ".join(parts)
+
+
+def _personal_steps(st, lang, route):
+    """Three evidence steps with the user's own who / where / what woven in; never ask for what is already known."""
+    f = st.get("facts") or {}
+    who, place = _who(st, lang), f.get("place") or ""
+    where = f" {place}" if place else ""
+    act = act_info(st.get("action"))[0]
+    what = L(lang, *act) if act else L(lang, "что произошло", "не болғаны")
+    s1 = L(lang, f"Запишите по горячим следам, что именно сделал(а) {who}{where}: {what}, слова дословно, "
+                 + ("дата и время" if not f.get("dates") else f"дату ({', '.join(f['dates'])}) вы уже знаете — добавьте время")
+                 + ", имя или должность, кто был рядом.",
+           f"Болған жағдайды бірден жазып алыңыз: {who}{where} не істеді ({what}), сөздерін дәлме-дәл, "
+           + ("күні мен уақытын" if not f.get("dates") else "уақытын") + ", аты не лауазымын, жанында кім болғанын.")
+    if f.get("evidence"):
+        ev = ", ".join(f["evidence"])
+        s2 = L(lang, f"У вас уже есть {ev} — это сильная опора. Сделайте копию (не обрезайте и не редактируйте оригинал), "
+                     f"отметьте время ключевых фраз и сохраните контакты свидетелей, если они были.",
+               f"Сізде {ev} бар — бұл мықты дәлел. Көшірмесін жасаңыз (түпнұсқаны қиып-өңдемеңіз), негізгі сөздердің "
+               f"уақытын белгілеп, куәгерлер болса — байланысын сақтаңыз.")
+    else:
+        s2 = L(lang, "Соберите доказательства, пока свежо: аудио- или видеозапись, скриншоты, документы, контакты свидетелей — "
+                     "даже одна запись или один свидетель сильно меняют дело.",
+               "Дәлелдерді жинаңыз: аудио- не бейнежазба, скриншоттар, құжаттар, куәгерлердің байланысы.")
+    s3 = L(lang, f"Подайте письменную жалобу: {route[0]}. Сохраните номер регистрации — с этой даты идёт срок ответа.",
+           f"Жазбаша шағым беріңіз: {route[1]}; тіркеу нөмірін сақтаңыз — жауап мерзімі осы күннен басталады.")
+    return [s1, s2, s3]
+
+
+def _bridge_for(subject, action):
+    return BRIDGES.get((subject, action)) or (BRIDGES.get((None, action)) if subject not in S else None)
+
+
+def _bridge_cards(bridge, text, lang):
+    out = []
+    for code, num in (bridge[0] if bridge else []):
+        h = unit_in_article(code, num, text, lang)
+        if h:
+            out.append(h)
+    return out
+
+
+def _fill_slots(st, text, lang, subject=None):
+    st["subject"] = subject or st.get("subject")
+    st["action"] = detect_act(text) or st.get("action")
+    st["who"] = extract_who(text, st["subject"]) or st.get("who")
+    st["facts"] = merge_facts(st.get("facts"), extract_facts(text, lang))
+
+
+def _answer_universal(st, text, subject, lang) -> dict:
+    """No ready scenario for this sphere: words of support + 3 personal evidence steps + norms that pass the confidence gate
+    (legal bridges first, then FTS5 over all six codes). Never borrows another scenario's template."""
+    _fill_slots(st, text, lang, subject or "general")
+    st.update(mode="sos", topic=None, stage="universal")
+    bridge = _bridge_for(st["subject"], st["action"])
+    st["bridge"] = [st["subject"], st["action"]] if bridge else None
+    hits = _bridge_cards(bridge, text, lang)
+    seen = {h["article_url"] for h in hits}
+    for h in search_units(text, None, lang, k=6):
+        if len(hits) >= 3:
+            break
+        if h["article_url"] not in seen and confident(h, text, 2 if bridge else 1):   # extras next to a bridge: stricter
+            seen.add(h["article_url"])
+            hits.append(h)
+    cards = [norm_card(h, lang) for h in hits]
+    st["last_norms"] = cards
+    if not cards:                                   # confidence gate: honest, plus one guiding question
+        st["stage"], st["subject"] = "clarify", None   # the answer to it goes through triage again
+        return _say(st, L(lang, "Хочу ответить точно, а не наугад: по этим словам я пока не нашёл нормы, в которой был бы уверен. "
+                                "Подскажите, пожалуйста: кто именно нарушил ваши права (организация, должность) и что он сделал — "
+                                "оскорбил, отказал, взял деньги, не выполнил обещанное?",
+                          "Нақты жауап бергім келеді: бұл сөздер бойынша сенімді норма әзірге таппадым. Айтыңызшы: құқығыңызды "
+                          "кім бұзды (ұйым, лауазым) және не істеді — қорлады, бас тартты, ақша алды, уәдесін орындамады ма?"),
+                    None, [L(lang, "Оскорбили", "Қорлады"), L(lang, "Отказали в услуге", "Қызметтен бас тартты"),
+                           L(lang, "Не вернули деньги", "Ақшаны қайтармады")] + _offer_opts(["other"], lang))
+    words = act_info(st["action"])[1]
+    hello = L(lang, *words) if words else L(lang, "Понимаю, ситуация неприятная, и хорошо, что вы решили разобраться.",
+                                              "Түсінемін, жағдай жағымсыз, мұны анықтауды шешкеніңіз дұрыс.")
+    route = bridge[1] if bridge else ("руководителю организации, где это произошло, — письменно или через eOtinish",
+                                      "болған ұйымның басшысына — жазбаша немесе eOtinish арқылы")
+    steps = "\n".join(f"{i}. {s}" for i, s in enumerate(_personal_steps(st, lang, route), 1))
+    known = _facts_line(st, lang)
+    ask = "" if (st["facts"].get("evidence")) else "\n\n" + L(lang, "Есть ли запись разговора или свидетели? От этого зависит, как сильно мы сможем опереться на нормы.",
+                                                         "Әңгіме жазбасы немесе куәгерлер бар ма?")
+    reply = (hello + "\n\n" + (L(lang, f"Я учёл: {known}.\n\n", f"Ескердім: {known}.\n\n") if known else "")
+             + L(lang, "Что сделать прямо сейчас:", "Дәл қазір не істеу керек:") + "\n" + steps + "\n\n"
+             + L(lang, "Нормы с точной цитатой — ниже; кнопка подсветит нужный пункт на Әділет.",
+                 "Нақты дәйексөзі бар нормалар — төменде; түйме Әділетте қажетті тармақты белгілейді.") + ask)
+    return _say(st, reply, cards, _offer_opts(["complaint_general", "eotinish", "other"], lang))
+
+
+def _answer_next(st, text, lang) -> dict:
+    """«есть аудиозапись, что делать дальше»: build on the slots, acknowledge the new facts, never re-ask them."""
+    before = set((st.get("facts") or {}).get("evidence") or [])
+    _fill_slots(st, text, lang)
+    new_ev = [e for e in st["facts"].get("evidence", []) if e not in before]
+    who, act = _who(st, lang), st.get("action")
+    bridge = _bridge_for(st.get("subject"), act) if st.get("subject") else None
+    route = bridge[1] if bridge else ("руководителю организации или в уполномоченный орган через eOtinish",
+                                      "ұйым басшысына немесе уәкілетті органға eOtinish арқылы")
+    refs = {c["code"] + c["num"]: c["ref"] for c in st.get("last_norms", [])}
+    lines = []
+    if new_ev:
+        lines.append(L(lang, f"Отлично, что у вас есть {', '.join(new_ev)} — это одно из самых сильных доказательств. "
+                             f"Сохраните оригинал без правок и сделайте копию в облако или на флешку.",
+                       f"{', '.join(new_ev).capitalize()} бар екені өте жақсы — бұл ең мықты дәлелдердің бірі. Түпнұсқаны өзгертпей сақтап, көшірмесін жасаңыз."))
+    else:
+        lines.append(L(lang, "Хорошо, двигаемся дальше по вашей ситуации.", "Жарайды, жағдайыңыз бойынша әрі қарай жүрейік."))
+    plan = [L(lang, f"Напишите жалобу — {route[0]}. Кратко — что сделал(а) {who}, когда и где"
+                    + (f"; укажите, что есть {', '.join(st['facts']['evidence'])}" if st["facts"].get("evidence") else "")
+                    + ", и чего вы требуете (проверка, извинение, меры к сотруднику).",
+              f"Шағым жазыңыз — {route[1]}: {who} не істеді, қашан және қайда" +
+              (f"; {', '.join(st['facts']['evidence'])} бар екенін көрсетіңіз" if st["facts"].get("evidence") else "") + ", не талап етесіз.")]
+    if act == "insult" or "uk131" in refs:
+        plan.append(L(lang, "Если хотите привлечь к ответственности за оскорбление — заявление в полицию со ссылкой на ст. 131 УК РК; "
+                            "запись приложите к заявлению или передайте по запросу.",
+                      "Қорлау үшін жауапқа тартқыңыз келсе — ҚР ҚК 131-бабына сілтеме жасап полицияға арыз беріңіз; жазбаны қоса беріңіз."))
+    if act in ("insult", "violence", "negligence") or "gk951" in refs:
+        plan.append(L(lang, "Компенсацию морального вреда (ст. 951 ГК РК) можно требовать в суде; размер суд определяет сам, "
+                            "ваши доказательства здесь решают.",
+                      "Моральдық зиянды өтеуді (ҚР АК 951-бабы) сотта талап етуге болады; мөлшерін сот айқындайды."))
+    if len(plan) < 3:
+        plan.append(L(lang, "Если ответа нет в срок или он формальный — жалоба в вышестоящий орган или в прокуратуру через eOtinish.",
+                      "Мерзімінде жауап болмаса немесе ресми сылтау болса — жоғары тұрған органға не прокуратураға eOtinish арқылы."))
+    st["stage"] = "offered"
+    reply = (lines[0] + "\n\n" + L(lang, "Что дальше:", "Әрі қарай:") + "\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(plan, 1))
+             + "\n\n" + L(lang, "Могу сразу подготовить черновик жалобы — с вашими фактами и нормами из карточек выше.",
+                          "Жоғарыдағы нормалармен және фактілеріңізбен шағым жобасын бірден дайындай аламын."))
+    opts = ["complaint_general", "eotinish", "other"] if not st.get("topic") else S[st["topic"]]["offers"]
+    return _say(st, reply, None, _offer_opts(opts, lang))
+
+
+def _triage(st, text, lang) -> dict:
+    subject = detect(text)
+    if subject in S:
+        return _answer_topic(st, subject, text, lang)
+    if subject or detect_act(text) or len(text) > 25:
+        return _answer_universal(st, text, subject, lang)
+    return _answer_free(st, text, lang)
 
 
 def _appk_cards_upgrade(cards, lang):
@@ -531,6 +933,8 @@ def step(st: dict, text: str, lang: str = None) -> dict:
         st.update(v=2, mode="appk" if st.get("stage") not in (None, "done") else "sos", topic=None, last_norms=[])
         if st["mode"] == "sos":
             st["stage"] = "listen"
+    if st.get("v", 2) < 3:                     # «Законодательный SOS» v2: add the slots
+        st.update(v=3, subject=st.get("topic"), action=None, who=None, facts={}, archive=[])
     if lang in ("ru", "kz"):
         st["lang"] = lang
     lang = st["lang"]
@@ -540,15 +944,26 @@ def step(st: dict, text: str, lang: str = None) -> dict:
         return {"reply": last.get("t", ""), "cards": [], "options": last.get("o", []), "draft": None}
     st["history"].append({"r": "u", "t": t, "ts": int(time.time())})
 
-    if _EXIT.match(t) or _RESTART.match(t) or offer_by_text(t, lang) == "other":
-        st.update(mode="sos", topic=None, stage="listen")
-        return _say(st, L(lang, "Конечно, давайте о другом. Что случилось?", "Әрине, басқа тақырыпқа көшейік. Не болды?"),
-                    None, [L(lang, "Задерживают зарплату", "Жалақыны кешіктіреді"), L(lang, "Мошенники", "Алаяқтар"),
-                           L(lang, "Алименты", "Алимент")])
+    # 1) soft reset: «это другая ситуация», «новая тема», «не продавец», «заново», «басқа жағдай» … anywhere in the text
+    if _RESET.search(t) or _EXIT.match(t) or _RESTART.match(t) or offer_by_text(t, lang) == "other":
+        _archive(st)
+        rest = _RESET.sub(" ", t).strip(" .,!?:;—-")
+        if rest != t.strip(" .,!?:;—-") and (detect(rest) or detect_act(rest) or len(rest) > 25):
+            return _triage(st, rest, lang)           # «это другая ситуация: врач нагрубил …» -> straight to the new one
+        return _say(st, L(lang, "Конечно, начнём с чистого листа — прежнюю ситуацию я отложил. Что случилось на этот раз?",
+                          "Әрине, басынан бастайық — алдыңғы жағдайды тоқтаттым. Бұл жолы не болды?"),
+                    None, [L(lang, "Нагрубили в больнице", "Ауруханада дөрекілік"), L(lang, "Задерживают зарплату", "Жалақыны кешіктіреді"),
+                           L(lang, "Мошенники", "Алаяқтар")])
+
+    # 2) auto-switch: a new explicit subject / sphere (doctor, police, employer, akimat …) archives the old slots
+    subject = detect(t)
+    if subject and st.get("subject") and subject != st["subject"] and st.get("mode") != "appk":
+        _archive(st)
+        return _triage(st, t, lang)
 
     # sub-mode: the step-by-step APPK check (old engine), until the user leaves it or changes the topic
     if st.get("mode") == "appk":
-        new_topic = detect(t)
+        new_topic = subject
         if not (new_topic and new_topic != "akimat" and len(t) < 300):
             import pilot_appk
             st["history"].pop()                  # pilot_appk.step records the user's message itself
@@ -562,6 +977,8 @@ def step(st: dict, text: str, lang: str = None) -> dict:
     offer = offer_by_text(t, lang)
     if offer is None and st.get("stage") == "asked" and st.get("topic") == "akimat" and _YES.match(t):
         offer = "appk_check"
+    if offer is None and st.get("stage") in ("universal", "offered") and not st.get("topic") and _YES.match(t):
+        offer = "complaint_general"
     if offer == "appk_check":
         import pilot_appk
         st["mode"], st["facts"] = "appk", pilot_appk._facts()
@@ -574,12 +991,17 @@ def step(st: dict, text: str, lang: str = None) -> dict:
         intro = L(lang, "Готово — вот черновик. Замените поля в [квадратных скобках] своими данными; сами данные мы не храним.",
                   "Дайын — міне, жоба. [Тік жақшадағы] өрістерді өз деректеріңізбен ауыстырыңыз; деректерді біз сақтамаймыз.") \
             if offer != "eotinish" else L(lang, "Коротко, как это сделать:", "Қысқаша, қалай жасау керек:")
-        rest = [k for k in (S[st["topic"]]["offers"] if st.get("topic") else ["eotinish", "other"]) if k != offer]
+        rest = [k for k in (S[st["topic"]]["offers"] if st.get("topic") else ["complaint_general", "eotinish", "other"]) if k != offer]
         return _say(st, intro, None, _offer_opts(rest, lang), draft)
 
-    topic = detect(t)
-    if topic and (topic != st.get("topic") or len(t) > 60):
-        return _answer_topic(st, topic, t, lang)
+    # 3) a follow-up inside the current situation: new facts / «что делать дальше» — build on the slots, never re-ask
+    if st.get("subject") and not (subject and subject != st["subject"]) and (
+            _NEXT.search(t) or (extract_facts(t, lang)["evidence"] and len(t) < 200)):
+        return _answer_next(st, t, lang)
+    if subject and (subject != st.get("subject") or len(t) > 60):
+        return _triage(st, t, lang)
+    if not st.get("subject") and (detect_act(t) or len(t) > 25):
+        return _triage(st, t, lang)
     if st.get("topic") and st.get("stage") == "asked":
         # a light answer to our one question: say thanks and move to the most useful offer — no further questioning
         sc = S[st["topic"]]

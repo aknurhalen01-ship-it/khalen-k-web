@@ -55,3 +55,14 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid va
 .cite-links{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}
 .cite-links a.btn{text-decoration:none;display:inline-block}
 .cite-links a.btn.primary{color:var(--accent-ink)}
+.msg.thinking{display:flex;align-items:center;gap:10px;color:var(--muted);font-style:italic}
+.dots{display:inline-flex;gap:4px}
+.dots i{width:7px;height:7px;border-radius:50%;background:var(--accent);opacity:.35;animation:pulse 1.2s infinite ease-in-out}
+.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+@keyframes pulse{0%,80%,100%{opacity:.25;transform:scale(.85)}40%{opacity:1;transform:scale(1)}}
+.think-line.swap{animation:fadein .35s ease-out}
+.reveal{animation:rise .5s ease-out both}
+.reveal.d1{animation-delay:.25s}.reveal.d2{animation-delay:.45s}.reveal.d3{animation-delay:.65s}.reveal.d4{animation-delay:.85s}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.dots i,.think-line.swap,.reveal{animation:none}}
