@@ -921,3 +921,30 @@ dialog.accounts-dlg { width:min(820px, calc(100vw - 16px)); }
 .spam-snippet { margin:6px 0 0; padding:6px 10px; border-left:3px solid var(--line); color:var(--muted); font-size:13px;
   white-space:pre-line; overflow-wrap:anywhere; max-height:12em; overflow:auto; }
 .spam-filter { flex:1; }
+
+/* «SOS: Paws» cards: readable links on both themes (never the browser's :visited purple) and a calm colour accent
+   per category — injured is the most urgent (red), lost amber, found green, adopt indigo */
+:root { --sos-link:#3730a3; --sos-link-hover:#1e1b80; --sos-injured:#dc2626; --sos-lost:#d97706; --sos-found:#16a34a;
+  --sos-adopt:#4f46e5; }
+@media (prefers-color-scheme: dark) {
+  :root { --sos-link:#93b4ff; --sos-link-hover:#c3d4ff; --sos-injured:#f87171; --sos-lost:#fbbf24; --sos-found:#4ade80;
+    --sos-adopt:#a5b4fc; }
+}
+.sos-card a:not(.btn), .sos-card a:not(.btn):visited, .sos-contact-box a:not(.btn), .sos-contact-box a:not(.btn):visited {
+  color:var(--sos-link); font-weight:600; text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:3px; }
+.sos-card a:not(.btn):hover, .sos-card a:not(.btn):focus-visible,
+.sos-contact-box a:not(.btn):hover, .sos-contact-box a:not(.btn):focus-visible {
+  color:var(--sos-link-hover); text-decoration-thickness:2px; }
+.sos-card { --sos-cat:var(--line); border-left:4px solid var(--sos-cat); color:var(--fg); }
+.sos-card.cat-injured { --sos-cat:var(--sos-injured); }
+.sos-card.cat-lost { --sos-cat:var(--sos-lost); }
+.sos-card.cat-found { --sos-cat:var(--sos-found); }
+.sos-card.cat-adopt { --sos-cat:var(--sos-adopt); }
+.sos-card .sos-cat { color:var(--sos-cat); }
+.sos-card.report-card .sos-cat, .sos-card:not([class*="cat-"]) .sos-cat { color:var(--fg); }
+.sos-card .tag { color:var(--fg); background:var(--field); border-color:var(--line); }
+.sos-card .tag.demo { background:var(--info-bg); color:var(--info-fg); border-color:transparent; }
+.sos-card .sos-landmark, .sos-card p { color:var(--fg); }
+.sos-card p.muted { color:var(--muted); }
+.sos-card .btn:not(.primary):not(.danger-inline), .sos-card .btn:not(.primary):not(.danger-inline):visited { color:var(--fg); }
+.sos-card .btn:not(.primary):not(.danger-inline):hover { border-color:var(--sos-cat); }

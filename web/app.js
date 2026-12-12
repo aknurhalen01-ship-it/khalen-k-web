@@ -718,6 +718,13 @@ function setAuthMode(m) {
   $$('#auth .seg button').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
   $('#auth-submit').textContent = t(m === 'login' ? 'auth.submitLogin' : 'auth.submitRegister');
   $('#password').autocomplete = m === 'login' ? 'current-password' : 'new-password';
+  // sign-in: the username OR the confirmed e-mail; sign-up: a username (a pseudonym) only
+  const user = $('#username'), label = $('#username-label');
+  label.dataset.i18n = m === 'login' ? 'auth.loginOrEmail' : 'auth.login';
+  label.textContent = t(label.dataset.i18n);
+  user.dataset.i18nPh = m === 'login' ? 'auth.loginOrEmailPh' : 'auth.loginPh';
+  user.placeholder = t(user.dataset.i18nPh);
+  user.maxLength = m === 'login' ? 254 : 32;
   $('#register-extra').hidden = m === 'login';
   $('#forgot-open').hidden = m !== 'login';
   $('#auth-msg').textContent = '';
@@ -2620,10 +2627,10 @@ const sosThumbs = (list) => list && list.length > 0 && h('div', { class: 'sos-ph
   type: 'button', class: 'sos-thumb', 'aria-label': t('sos.photoAlt'), onclick: () => openLightbox(src),
 }, h('img', { src, alt: t('sos.photoAlt'), loading: 'lazy', decoding: 'async' }))));
 function activeCard(a) {
-  return h('article', { class: 'vcard sos-card' },
+  return h('article', { class: `vcard sos-card cat-${a.category}` },
     h('div', { class: 'vhead' },
       h('div', null,
-        h('h3', null, t('sos.cat.' + a.category)),
+        h('h3', { class: 'sos-cat' }, t('sos.cat.' + a.category)),
         h('div', { class: 'vtags' },
           h('span', { class: 'tag' }, regionName(a.region)),
           a.mine && h('span', { class: 'tag demo' }, t('sos.mine')))),
@@ -2634,7 +2641,7 @@ function activeCard(a) {
     sosThumbs(a.photos),
     a.contact_info
       ? h('p', { class: 'sos-contact' }, '📞 ', a.contact_info)
-      : h('p', { class: 'muted small' }, h('a', { href: '#account' }, t('sos.contactHidden'))),
+      : h('p', { class: 'muted small' }, h('a', { class: 'sos-login-link', href: '#account' }, t('sos.contactHidden'))),
     h('div', { class: 'btn-row' },
       openFullBtn(a),
       a.can_report && h('button', { class: 'btn small primary', type: 'button', onclick: () => openReport(a) }, t('sos.btnReport')),

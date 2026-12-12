@@ -418,6 +418,10 @@ check("Privacy §3 / §8 / §9 and Terms §4 (KZ / RU / EN): AI anti-spam of SOS
 check("contacts (footer, Privacy §1, Terms §1): halen06@mail.ru · Telegram t.me/khalen_kk; the channel stays in JSON-LD",
       html.count("· Telegram: <a href=\"https://t.me/khalen_kk\"") == 1 + 3 + 3
       and '"sameAs":["https://t.me/khalen_k"]' in html and html.count("t.me/khalen_k<") == 0)
+check("Terms §3 / Privacy §3 (KZ / RU / EN): sign-in by the username or the confirmed e-mail (HMAC, not stored)",
+      "Войти можно по логину или по e-mail" in html and "расталған e-mail арқылы кіруге болады" in html
+      and "sign in with the username or with the e-mail confirmed" in html and "<b>вход по e-mail:</b>" in html
+      and "<b>e-mail арқылы кіру:</b>" in html and "<b>signing in by e-mail:</b>" in html)
 check("Terms §3 / Privacy §3 (KZ / RU / EN): password recovery by a one-time 15-minute link, no 6-digit code any more",
       "одноразовый 6-значный код, действующий 15 минут" not in html and "разового 6-значного кода" not in html
       and "6 санды код жібереді" not in html

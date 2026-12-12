@@ -513,6 +513,9 @@ const STR = {
   'auth.tabLogin': { kk: 'Кіру', ru: 'Вход', en: 'Sign in' },
   'auth.tabRegister': { kk: 'Тіркелу', ru: 'Регистрация', en: 'Register' },
   'auth.login': { kk: 'Логин', ru: 'Логин', en: 'Username' },
+  'auth.loginOrEmail': { kk: 'Логин немесе E-mail', ru: 'Логин или E-mail', en: 'Username or E-mail' },
+  'auth.loginOrEmailPh': { kk: 'Логин немесе E-mail', ru: 'Логин или E-mail', en: 'Username or E-mail' },
+  'auth.loginPh': { kk: 'Логин', ru: 'Логин', en: 'Username' },
   'auth.password': { kk: 'Құпиясөз', ru: 'Пароль', en: 'Password' },
   'auth.regHint': {
     kk: 'Логин: 3–32 таңба (латын әріптері, цифрлар, _ . -) — нақты атыңызды пайдаланбаңыз. Құпиясөз: кемінде 6 таңба.',

@@ -778,7 +778,7 @@ async def request_language(request: Request, call_next):
 
 # ---------------------------------------------------------------- models
 class Credentials(BaseModel):
-    username: str = Field(max_length=64)
+    username: str = Field(max_length=254)                # /login: the username OR the confirmed e-mail
     password: str = Field(max_length=256)
     consent: bool = False  # required for /register, ignored by /login
     channel: str = Field(default="", max_length=10)     # /register: "email" | "telegram" (confirmation is mandatory)
@@ -1224,13 +1224,30 @@ def confirm_registration_link(link_token: str, chat_id: str) -> str:
     return "taken" if taken else "ok"
 
 
+LOGIN_SQL = "SELECT id, username, password_hash, is_admin, username_lc, is_banned, ban_reason, banned_at FROM users WHERE "
+
+
+def _login_row(conn: sqlite3.Connection, identifier: str):
+    """The account to sign in to: by the username, or — when the field holds an «@» — by the e-mail CONFIRMED at
+    sign-up. The address is only normalised (trim + lower case, as at sign-up) and hashed in memory: the lookup goes by
+    HMAC-SHA256 (users.verified_hash), the address is never stored or logged. The administrator signs in by the
+    username only (its e-mail is not a second identifier); a Google-only account has no bcrypt hash and fails below."""
+    if "@" not in identifier:
+        return conn.execute(LOGIN_SQL + "username_lc = ?", (username_key(identifier),)).fetchone()
+    email = identifier.lower()
+    if not EMAIL_RE.fullmatch(email):
+        return None
+    row = conn.execute(LOGIN_SQL + "contact_verified = 1 AND verified_channel = 'email' AND verified_hash = ?",
+                       (contact_hash("email", email),)).fetchone()
+    return None if row is None or is_admin_row(row) else row
+
+
 @app.post("/api/login")
 def login(creds: Credentials, response: Response):
-    username = creds.username.strip()
+    identifier = creds.username.strip()
     password = creds.password.encode("utf-8")[:72]
     with db() as conn:
-        row = conn.execute("SELECT id, username, password_hash, is_admin, username_lc, is_banned, ban_reason, banned_at "
-                           "FROM users WHERE username_lc = ?", (username_key(username),)).fetchone()
+        row = _login_row(conn, identifier)
     stored = row["password_hash"].encode() if row else b""
     if not stored.startswith(b"$2"):           # unknown user or a Google-only account
         bcrypt.checkpw(password, _DUMMY_HASH)
