@@ -8,17 +8,17 @@
           send: "Отправить", think: "Обдумываю…", err: "Не удалось отправить. Попробуйте ещё раз.", open: "Әділет ↗",
           mismatch: "Сессия открыта в другом браузере. Начать новую?", hello: "Здравствуйте! Расскажите, что случилось.",
           bTitle: "Поговорить с нейросетью, разработанной Khalen", bOpen: "Открыть чат", name: "Khalen AI · Нейросеть",
-          newchat: "+ Новый чат", bSub: "Правовой и аналитический ассистент · 6 кодексов РК · Конфиденциально" },
+          newchat: "+ Новый чат", draft: "Черновик документа", copy: "Копировать", copied: "Скопировано", bSub: "Правовой и аналитический ассистент · 6 кодексов РК · Конфиденциально" },
     kz: { pill: "Нейрожеліден сұрау", online: "Online", full: "Толық экран ↗", close: "Жию", ph: "Жағдайды сипаттаңыз…",
           send: "Жіберу", think: "Ойланып жатырмын…", err: "Жіберілмеді. Қайталап көріңіз.", open: "Әділет ↗",
           mismatch: "Сессия басқа браузерде ашық. Жаңасын бастау керек пе?", hello: "Сәлеметсіз бе! Не болғанын айтыңыз.",
           bTitle: "Khalen әзірлеген нейрожелімен сөйлесу", bOpen: "Чатты ашу", name: "Khalen AI · Нейрожелі",
-          newchat: "+ Жаңа чат", bSub: "Құқықтық және талдамалық көмекші · ҚР 6 кодексі · Құпия" },
+          newchat: "+ Жаңа чат", draft: "Құжат жобасы", copy: "Көшіру", copied: "Көшірілді", bSub: "Құқықтық және талдамалық көмекші · ҚР 6 кодексі · Құпия" },
     en: { pill: "Talk to the AI", online: "Online", full: "Full screen ↗", close: "Minimize", ph: "Describe your situation…",
           send: "Send", think: "Thinking…", err: "Could not send. Please try again.", open: "Adilet ↗",
           mismatch: "The session is open in another browser. Start a new one?", hello: "Hello! Tell me what happened.",
           bTitle: "Talk to AI developed by Khalen", bOpen: "Open chat", name: "Khalen AI · Neural Network",
-          newchat: "+ New chat", bSub: "Legal and analytical assistant · 6 codes of Kazakhstan · Confidential" }
+          newchat: "+ New chat", draft: "Document draft", copy: "Copy", copied: "Copied", bSub: "Legal and analytical assistant · 6 codes of Kazakhstan · Confidential" }
   };
   var busy = false, root, pill, panel, log, opts, input, loaded = false;
 
@@ -92,6 +92,17 @@
     return box;
   }
 
+  function draft(dr) {                   // the generated document: title, «Копировать», the text
+    var box = el("div", "kw-draft"), top = el("div", "kw-draft-top");
+    top.appendChild(el("strong", null, t("draft")));
+    var btn = el("button", "kw-copy", t("copy")); btn.type = "button";
+    btn.addEventListener("click", function () {
+      navigator.clipboard.writeText(dr.text).then(function () { btn.textContent = t("copied"); });
+    });
+    top.appendChild(btn); box.appendChild(top); box.appendChild(el("pre", null, dr.text));
+    return box;
+  }
+
   function render(history) {
     log.textContent = "";
     var h = history || [], first = -1;
@@ -103,6 +114,7 @@
       if (m.r !== "u") b.appendChild(el("span", "kw-ava", "K"));
       b.appendChild(el("div", "kw-txt", m.t));
       if (m.c && m.c.length) m.c.forEach(function (c) { b.appendChild(card(c)); });
+      if (m.d && m.d.text) b.appendChild(draft(m.d));
       log.appendChild(b);
     });
     var last = h.length ? h[h.length - 1] : null;
