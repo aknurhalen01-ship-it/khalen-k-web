@@ -1,6 +1,6 @@
 /* Khalen K service worker: offline app shell. API calls are never cached. */
-const CACHE = 'khalen-k-v87';
-const SHELL = ['/', '/ui.js?v=87', '/app.css?v=87', '/i18n.js?v=87', '/app.js?v=87', '/manifest.json', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'khalen-k-v88';
+const SHELL = ['/', '/ui.js?v=88', '/app.css?v=88', '/i18n.js?v=88', '/app.js?v=88', '/manifest.json', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

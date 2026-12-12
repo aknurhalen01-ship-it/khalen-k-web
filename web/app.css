@@ -1244,63 +1244,100 @@ html[data-ui="modern"] .tabs a.nav-home svg { color:var(--accent); }
 .hs-wins { --hs:var(--m-wins); --hs-ink:var(--m-wins-ink); }
 .hs-arnur { --hs:var(--m-arnur); }
 .hub-h2 { margin:0 0 14px; font-size:21px; }
-.hub-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:14px; margin-bottom:30px; }
-.hub-card { display:flex; gap:16px; align-items:flex-start; padding:20px; border-radius:var(--radius); background:var(--card);
-  border:1px solid var(--line); box-shadow:var(--shadow-sm); color:var(--fg); text-decoration:none; min-width:0;
-  border-left:4px solid var(--hc, var(--accent)); transition:box-shadow .15s ease, transform .15s ease; }
-a.hub-card:hover { box-shadow:var(--shadow-md); transform:translateY(-1px); }
-a.hub-card:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-.hub-card.span-2 { grid-column:span 2; }
-@media (max-width: 760px) { .hub-card.span-2 { grid-column:auto; } }
-.hub-ico { flex:none; display:grid; place-items:center; width:48px; height:48px; border-radius:14px; background:var(--hc-soft);
-  font-size:24px; }
-.hub-card-body { display:flex; flex-direction:column; gap:6px; min-width:0; }
-.hub-card-body > b { font-size:17.5px; line-height:1.3; }
-.hub-card-body > span:not(.hub-go):not(.hub-apps) { color:var(--muted); line-height:1.55; }
-.hub-go { margin-top:4px; color:var(--hc-ink, var(--link)); font-weight:600; }
-.hc-appk { --hc:var(--m-appk); --hc-soft:var(--m-appk-soft); --hc-ink:var(--m-appk-ink); }
-.hc-sos { --hc:var(--m-sos); --hc-soft:var(--m-sos-soft); --hc-ink:var(--m-sos-ink); }
-.hc-wins { --hc:var(--m-wins); --hc-soft:var(--m-wins-soft); --hc-ink:var(--m-wins-ink); }
-.hc-arnur { --hc:var(--m-arnur); --hc-soft:var(--m-arnur-soft); --hc-ink:var(--m-arnur-ink); }
-.hc-apps { --hc:var(--m-apps); --hc-soft:var(--m-apps-soft); }
-.hc-heart { --hc:var(--m-heart); --hc-soft:var(--m-heart-soft); --hc-ink:var(--m-heart); }
-.hub-apps { display:flex; flex-direction:column; gap:8px; margin-top:6px; }
-.hub-app { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; padding:10px 12px; border-radius:12px;
-  background:var(--field); border:1px solid var(--line); color:var(--fg); text-decoration:none; }
-.hub-app:hover { border-color:var(--muted); }
-.hub-app small { color:var(--muted); }
-.hub-app .hub-soon { flex-basis:100%; color:var(--warn-fg); font-weight:600; }
 .hub-why { margin-bottom:10px; }
 .hub-why-list { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px; margin:0; padding:0;
   list-style:none; }
 .hub-why-list li { display:flex; flex-direction:column; gap:6px; padding:18px; border-radius:var(--radius); background:var(--bg-soft, var(--field));
   border:1px solid var(--line); }
 .hub-why-list span { color:var(--muted); line-height:1.55; }
-@media (prefers-reduced-motion: reduce) { a.hub-card { transition:none; } a.hub-card:hover { transform:none; } }
 
-/* ================================================================ v87: the hub grid, the header corner
-   Services: a strict 2 x 2 (one column on a phone) of equal cards with «Open →» at the bottom; the offline apps and
-   «Support» close the grid as full-width strips (two app tiles side by side; icon + text left, the link right). */
-.hub-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); align-items:stretch; }
-.hub-card { height:100%; }
-.hub-card-body { flex:1; align-self:stretch; }
-.hub-go { margin-top:auto; padding-top:6px; }
-.hc-apps, .hc-heart { grid-column:1 / -1; }
-.hub-apps { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
-.hc-heart { align-items:center; }
-.hc-heart .hub-card-body { display:grid; grid-template-columns:minmax(0, 1fr) auto; column-gap:24px; row-gap:4px; align-items:center; }
-.hc-heart .hub-card-body > b, .hc-heart .hub-card-body > span:not(.hub-go) { grid-column:1; }
-.hc-heart .hub-go { grid-column:2; grid-row:1 / span 2; margin:0; padding:9px 16px; border-radius:999px; white-space:nowrap;
-  background:var(--hc-soft); }
-.hub-stat b { min-height:1.1em; }
-@media (max-width: 760px) {
-  .hub-grid { grid-template-columns:1fr; }
-  .hc-heart { align-items:flex-start; }
-  .hc-heart .hub-card-body { grid-template-columns:1fr; }
-  .hc-heart .hub-go { grid-column:1; grid-row:auto; justify-self:start; margin-top:6px; }
-}
-@media (max-width: 560px) { .hub-apps { grid-template-columns:1fr; } }
+/* ================================================================ v87: the header corner */
 /* the header corner: ☰ and «Khalen K» never shrink and stay above the side menu */
 html[data-ui="modern"] .nav-burger, html[data-ui="modern"] .brand { position:relative; z-index:27; flex:0 0 auto;
   min-width:max-content; }
 html[data-ui="modern"] .brand-name { white-space:nowrap; overflow:visible; }
+
+/* ================================================================ v88: the project catalogue of the hub
+   One card standard for every project; the grid takes any number of cards (auto-fill) — no CSS per project. */
+.hub-catalog, .hub-why { scroll-margin-top:calc(var(--top-h, 64px) + 16px); }
+.hub-catalog { margin-bottom:18px; }
+.hub-catalog-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; margin-bottom:14px; }
+.hub-catalog-head .hub-h2 { margin:0; }
+.hub-h2:focus { outline:none; }
+.hub-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; }
+.hub-filter { flex-wrap:wrap; border-radius:999px; }
+.hub-filter button { flex:0 0 auto; white-space:nowrap; padding:6px 14px; border-radius:999px; }
+.hub-search { width:min(260px, 100%); min-height:38px; padding:7px 12px; border-radius:999px; border:1px solid var(--line);
+  background:var(--card); color:var(--fg); font:inherit; font-size:14px; }
+.hub-search:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.hub-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); grid-auto-rows:1fr; gap:14px; align-items:stretch; }
+.proj-card { display:flex; flex-direction:column; gap:8px; min-width:0; padding:18px; border-radius:var(--radius);
+  background:var(--card); border:1px solid var(--line); border-top:4px solid var(--pc, var(--accent)); box-shadow:var(--shadow-sm);
+  color:var(--fg); text-decoration:none; transition:box-shadow .15s ease, transform .15s ease; }
+.proj-card:hover { box-shadow:var(--shadow-md); transform:translateY(-1px); }
+.proj-card:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.proj-top { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+.proj-ico { flex:none; display:grid; place-items:center; width:44px; height:44px; border-radius:13px; background:var(--pc-soft, var(--field));
+  font-size:22px; }
+.proj-badges { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px; }
+.proj-type, .proj-soon { padding:3px 9px; border-radius:999px; font-size:12px; font-weight:600; line-height:1.3; white-space:nowrap; }
+.proj-type { background:var(--bg-soft, var(--field)); color:var(--muted); border:1px solid var(--line); }
+.proj-soon { background:var(--warn-bg); color:var(--warn-fg); }
+.proj-title { font-size:17px; line-height:1.3; }
+.proj-desc { color:var(--muted); line-height:1.5; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  line-clamp:2; overflow:hidden; min-height:3em; }
+.proj-go { margin-top:auto; padding-top:4px; color:var(--pc-ink, var(--link)); font-weight:600; }
+.tone-appk { --pc:var(--m-appk); --pc-soft:var(--m-appk-soft); --pc-ink:var(--m-appk-ink); }
+.tone-sos { --pc:var(--m-sos); --pc-soft:var(--m-sos-soft); --pc-ink:var(--m-sos-ink); }
+.tone-wins { --pc:var(--m-wins); --pc-soft:var(--m-wins-soft); --pc-ink:var(--m-wins-ink); }
+.tone-arnur { --pc:var(--m-arnur); --pc-soft:var(--m-arnur-soft); --pc-ink:var(--m-arnur-ink); }
+.tone-apps { --pc:var(--m-apps); --pc-soft:var(--m-apps-soft); }
+.hub-empty { margin:6px 0 0; }
+/* «Support»: a compact banner under the catalogue */
+.hub-support { display:flex; align-items:center; gap:14px; margin:0 0 30px; padding:14px 18px; border-radius:var(--radius);
+  background:var(--m-heart-soft, var(--field)); border:1px solid var(--line); color:var(--fg); text-decoration:none; }
+.hub-support:hover { box-shadow:var(--shadow-sm); }
+.hub-support:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.hub-support-ico { flex:none; font-size:22px; }
+.hub-support-text { flex:1; display:flex; flex-direction:column; gap:2px; min-width:0; }
+.hub-support-text span { color:var(--muted); font-size:14px; }
+.hub-support-go { flex:none; padding:8px 14px; border-radius:999px; background:var(--card); border:1px solid var(--line);
+  color:var(--m-heart, var(--link)); font-weight:600; white-space:nowrap; }
+@media (max-width: 560px) {
+  .hub-support { flex-wrap:wrap; }
+  .hub-support-go { margin-left:36px; }
+  .hub-search { width:100%; }
+  .hub-tools { width:100%; }
+  .hub-filter { flex-wrap:nowrap; max-width:100%; overflow-x:auto; scrollbar-width:none; }
+  .hub-filter button { padding:6px 10px; font-size:13.5px; }
+}
+@media (prefers-reduced-motion: reduce) { .proj-card { transition:none; } .proj-card:hover { transform:none; } }
+
+/* ================================================================ v88: ME as a multi-screen cabinet (both looks)
+   overview: switches, figures, activity, users, the section navigator; every heavy module on its own full-width screen */
+#view-me[data-me-screen="overview"] > .me-part:not([data-me-part="overview"]),
+#view-me[data-me-screen="spam"] > .me-part:not([data-me-part="spam"]),
+#view-me[data-me-screen="sos"] > .me-part:not([data-me-part="sos"]),
+#view-me[data-me-screen="vol"] > .me-part:not([data-me-part="vol"]),
+#view-me[data-me-screen="arnur"] > .me-part:not([data-me-part="arnur"]),
+#view-me[data-me-screen="support"] > .me-part:not([data-me-part="support"]),
+#view-me[data-me-screen="wins"] > .me-part:not([data-me-part="wins"]) { display:none !important; }
+html[data-ui="modern"] #view-me:not([data-me-screen="overview"]) > article { grid-column:1 / -1; }
+html[data-ui="modern"] #view-me > .me-nav-card, html[data-ui="modern"] #view-me > .acc-summary { grid-column:1 / -1; }
+.me-subnav { display:none; }
+#view-me:not([data-me-screen="overview"]) > .me-subnav { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px;
+  margin:8px 0 4px; padding:10px 12px; border:1px solid var(--line); border-radius:var(--radius); background:var(--card); }
+.me-tabs { display:flex; flex-wrap:wrap; gap:6px; }
+.me-tab { display:inline-flex; align-items:center; gap:6px; padding:7px 12px; border-radius:999px; border:1px solid var(--line);
+  background:var(--field); color:var(--fg); font:inherit; font-size:13.5px; cursor:pointer; }
+.me-tab:hover { border-color:var(--muted); }
+.me-tab.active { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); font-weight:600; }
+.me-tab:focus-visible, .me-nav-item:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.me-nav-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:10px; }
+.me-nav-item { display:flex; align-items:center; gap:12px; padding:12px 14px; border-radius:12px; border:1px solid var(--line);
+  background:var(--field); color:var(--fg); font:inherit; text-align:left; cursor:pointer; }
+.me-nav-item:hover { border-color:var(--muted); background:var(--card); }
+.me-nav-ico { flex:none; font-size:22px; }
+.me-nav-text { flex:1; display:flex; flex-direction:column; gap:2px; min-width:0; }
+.me-nav-text small { color:var(--muted); font-size:12.5px; line-height:1.35; }
+.me-nav-item .nav-badge, .me-tab .nav-badge { position:static; flex:none; }

@@ -238,9 +238,9 @@ ld_idx = jsonld(index)[0]
 types = {n.get("@type") for g in ld_idx for n in g.get("@graph", [g])}
 app_ld = next((n for g in ld_idx for n in g.get("@graph", [g]) if n.get("@type") == "SoftwareApplication"), {})
 check("index.html: target title / description / og, JSON-LD WebSite + SoftwareApplication (free, Kazakhstan)",
-      "<title>Khalen K — личный проект: помощь с обращениями по АППК РК, SOS: Хвостатые, Лента побед и Arnur</title>" in index
-      and 'content="Личный некоммерческий проект Khalen K (Казахстан): бесплатная помощь с обращениями' in index
-      and '<meta property="og:title" content="Khalen K — личный проект' in index
+      "<title>Khalen K — единая платформа веб-сервисов и автономных приложений</title>" in index
+      and 'content="Личный некоммерческий проект Khalen K (Казахстан): единое пространство для веб-сервисов' in index
+      and '<meta property="og:title" content="Khalen K — единая платформа' in index
       and {"WebSite", "SoftwareApplication"} <= types and app_ld.get("offers", {}).get("price") == "0"
       and app_ld.get("areaServed", {}).get("name") == "Казахстан"
       and index.index("application/ld+json") < index.index("<!-- seo:end -->"), types)

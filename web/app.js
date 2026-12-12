@@ -699,7 +699,7 @@ function showView(v) {
   $('#nav-more').classList.toggle('active', !$$('.bottombar a').some((a) => a.dataset.view === v));
   setNavOpen(false);
   applySleep();                                    // during sleep mode only SOS / account stay open
-  if (v === 'home') loadHub();
+  if (v === 'home') { renderCatalog(); loadHub(); }
   document.title = v === 'home' ? t('hub.docTitle') : PAGE_TITLE;
   if (v === 'feed') loadFeed();
   if (v === 'sos') { showSos(); return; }        // keeps / restores its own scroll position
@@ -713,6 +713,57 @@ window.addEventListener('hashchange', route);
 /* ---- the hub: short figures from the public lists (no extra server endpoint): the lists come in pages of 30 (SOS)
    and up to 100 (victories), so a full page reads «30+» / «100+»; refreshed at most once a minute */
 let hubAt = 0;
+
+/* ---- the project catalogue of the hub: ONE registry. A new project = one more object here (+ its i18n keys):
+   type web | app | docs (the filters), href (+ route for the clean addresses), soon = not released yet,
+   wip = a module switch of the server (the «under revision» badge follows /api/status). No markup, no CSS changes. */
+const PROJECTS = [
+  { id: 'appk', type: 'web', icon: '⚖️', tone: 'appk', title: 'hub.p.appk.t', text: 'hub.p.appk.d', href: '#lawyer' },
+  { id: 'sos', type: 'web', icon: '🐾', tone: 'sos', title: 'nav.sos', text: 'hub.p.sos.d', href: '#sos', wip: 'sos' },
+  { id: 'wins', type: 'web', icon: '🏆', tone: 'wins', title: 'nav.feed', text: 'hub.p.wins.d', href: '/victories', route: 'feed' },
+  { id: 'arnur', type: 'docs', icon: '📜', tone: 'arnur', title: 'nav.arnur', text: 'hub.p.arnur.d', href: '/arnur', route: 'arnur' },
+  { id: 'kai', type: 'app', icon: '📱', tone: 'apps', name: 'K-Ai APPK', text: 'hub.p.kai.d', href: '/kai/appk/', soon: true },
+  { id: 'kchat', type: 'app', icon: '📡', tone: 'apps', name: 'K-Chat v6.0.1', text: 'hub.p.kchat.d', href: '/kchat/', soon: true },
+];
+let hubFilter = 'all';
+function renderCatalog() {
+  const query = $('#hub-search').value.trim().toLowerCase();
+  const cards = PROJECTS
+    .map((p) => ({ ...p, label: p.name || t(p.title), desc: t(p.text) }))
+    .filter((p) => (hubFilter === 'all' || p.type === hubFilter)
+      && (!query || (p.label + ' ' + p.desc).toLowerCase().includes(query)))
+    .map((p) => h('a', { class: `proj-card tone-${p.tone}`, href: p.href, 'data-route': p.route || null, 'data-project': p.id },
+      h('span', { class: 'proj-top' },
+        h('span', { class: 'proj-ico', 'aria-hidden': 'true' }, p.icon),
+        h('span', { class: 'proj-badges' },
+          h('span', { class: 'proj-type' }, t('hub.t.' + p.type)),
+          p.soon ? h('span', { class: 'proj-soon' }, t('hub.soon')) : null,
+          p.wip ? h('span', { class: 'wip-badge', 'data-wip': p.wip, hidden: p.wip === 'sos' && !sosOff ? '' : null }, t('wip.badge')) : null)),
+      h('b', { class: 'proj-title' }, p.label),
+      h('span', { class: 'proj-desc' }, p.desc),
+      h('span', { class: 'proj-go' }, t(p.soon ? 'hub.more' : 'hub.open'))));
+  $('#hub-projects').replaceChildren(...cards);
+  $('#hub-empty').hidden = cards.length > 0;
+}
+document.addEventListener('click', (e) => {
+  const f = e.target.closest('[data-hub-filter]');
+  if (!f) return;
+  hubFilter = f.dataset.hubFilter;
+  $$('[data-hub-filter]').forEach((b) => { const on = b === f; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
+  renderCatalog();
+});
+$('#hub-search').addEventListener('input', renderCatalog);
+/* «All projects ↓» / «Our principles»: scroll inside the hub — the address (the router's hash) stays as it is */
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-scroll]');
+  if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  const target = document.getElementById(a.dataset.scroll);
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  target.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+  const head = target.querySelector('h2[tabindex]');
+  if (head) head.focus({ preventScroll: true });
+});
 const hubCount = (n, cap) => (n >= cap ? `${cap}+` : fmtNum(n));
 async function loadHub() {
   if (Date.now() - hubAt < 60000) return;
@@ -966,6 +1017,37 @@ function table(el, head, rows) {
     h('thead', null, h('tr', null, head.map((c) => h('th', { scope: 'col' }, c)))),
     h('tbody', null, list.length ? list : h('tr', null, h('td', { colspan: String(head.length), class: 'muted' }, t('me.noData')))),
   );
+}
+
+/* ME screens: the overview and one full-width screen per heavy module (#view-me[data-me-screen], CSS shows the
+   matching .me-part blocks). The section navigator and the bar mirror the unread badges of the modules. */
+function meScreen(name) {
+  $('#view-me').dataset.meScreen = name;
+  $$('.me-tabs [data-me-go]').forEach((b) => {
+    const on = b.dataset.meGo === name;
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  window.scrollTo({ top: 0 });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-me-go]');
+  if (b) meScreen(b.dataset.meGo);
+});
+function mirrorMeBadges() {
+  for (const el of $$('[data-badge-of]')) {
+    const n = el.dataset.badgeOf.split(' ').map((id) => document.getElementById(id))
+      .filter((x) => x && !x.hidden).reduce((sum, x) => sum + (parseInt(x.textContent, 10) || 0), 0);
+    el.hidden = n === 0;
+    el.textContent = n ? String(n) : '';
+  }
+}
+{
+  const watch = new MutationObserver(mirrorMeBadges);
+  for (const id of ['spam-badge', 'mod-badge', 'support-admin-badge']) {
+    const el = document.getElementById(id);
+    if (el) watch.observe(el, { attributes: true, attributeFilter: ['hidden'], childList: true, characterData: true, subtree: true });
+  }
 }
 
 async function loadAdmin() {
@@ -3356,6 +3438,7 @@ function setLanguage(lang) {
   renderUiControls();
   renderNavRail();
   hubAt = 0;
+  renderCatalog();
   if (!$('#view-home').hidden) document.title = t('hub.docTitle');
   if (!$('#view-home').hidden) loadHub();
   // everything rendered from JS is drawn again in the new language
@@ -3892,7 +3975,7 @@ function supCount() { $('#sup-count').textContent = String($('#sup-text').value.
 $('#support-dlg').addEventListener('close', () => { clearInterval(supPoll); supPoll = null; });
 $('#sup-lock-link').addEventListener('click', () => $('#support-dlg').close());
 $$('[data-support-open]').forEach((b) => b.addEventListener('click', () => {
-  if (user && user.is_admin) { location.hash = '#me'; setTimeout(() => { const c = $('#support-admin'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 200); return; }
+  if (user && user.is_admin) { location.hash = '#me'; setTimeout(() => meScreen('support'), 200); return; }
   openSupport();
 }));
 $('#sup-text').addEventListener('input', supCount);

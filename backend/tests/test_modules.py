@@ -350,7 +350,7 @@ check("ME (v83): table() labels the cells (cards on a narrow screen), no forced 
       "td.dataset.label = label" in web and "el.classList.add('rtable')" in web
       and "white-space:nowrap; }" not in css[css.index("table.data th, table.data td {"):][:120]
       and "td::before { content:attr(data-label)" in css and "#view-me:not([hidden]) { display:grid;" in css
-      and html.count('class="card span-2"') >= 5)
+      and len(re.findall(r'class="card[^"]*\bspan-2\b', html)) >= 5)
 check("navigation (v84): one menu (class tabs kept) with groups, side menu / strip / sheet in «modern», bottom bar of 5",
       'class="tabs sidenav" id="sidenav"' in html and html.count('class="nav-group"') == 3
       and 'id="bottombar"' in html and html[html.index('id="bottombar"'):html.index('</nav>', html.index('id="bottombar"'))].count('<a ') == 4
@@ -371,12 +371,23 @@ _lines = [ln for ln in i18n.splitlines() if any(ln.startswith(f"  '{k}': {{") fo
 check("plain language (v86): the user-facing strings carry no jargon (Zero-PII, HMAC, SHA-256, «детерминированный», ПДн)",
       len(_lines) == len(_plain) and not any(w in ln for ln in _lines
                                                 for w in ("Zero-PII", "Zero-Server", "HMAC", "SHA-256", "етерминир", "ПДн", "хеш")))
-check("v87: hub 2 x 2 + full-width apps / support, Arnur counter is a number, ME tables follow their block width",
-      ".hub-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); align-items:stretch; }" in css
-      and ".hc-apps, .hc-heart { grid-column:1 / -1; }" in css and 'class="hub-card hc-appk span-2"' not in html
+check("v87/v88: one project registry + auto-fill grid + type filters / search, Arnur counter is a number, ME tables follow their block width",
+      "const PROJECTS = [" in web and ".hub-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr));" in css
+      and all(f'data-hub-filter="{f}"' in html for f in ("all", "web", "app", "docs")) and 'id="hub-search"' in html
+      and 'id="hub-catalog"' in html and 'data-scroll="hub-catalog"' in html and "class=\"hub-card" not in html
+      and all(f"href: '{u}'" in web for u in ("#lawyer", "#sos", "/victories", "/arnur", "/kai/appk/", "/kchat/"))
+      and all(f"'hub.f.{f}': {{ kk: " in i18n for f in ("all", "web", "app", "docs"))
       and "$('#hub-arnur').textContent = list(arn) ? fmtNum(list(arn).length) : '—';" in web
       and "#view-me article.card { container-type:inline-size; }" in css and "@container (max-width: 760px)" in css
       and "x.snippet.slice(0, 180)" in web and "Гражданская инициатива" not in html[html.index('id="view-home"'):html.index('id="view-lawyer"')])
+_me = html[html.index('id="view-me"'):html.index('id="view-account"')]
+check("ME (v88): overview + one full-width screen per heavy module, every old block id kept, badges mirrored",
+      'data-me-screen="overview"' in html and all(f'data-me-go="{x}"' in _me for x in ("overview", "spam", "sos", "vol", "arnur", "support", "wins"))
+      and all(f'id="{x}"' in _me for x in ("sleep-card", "smas-card", "sos-mode-card", "vict-mode-card", "admin-cards", "admin-days",
+                                          "spam-admin", "mod-admin", "sos-admin-active", "sos-admin-reports", "sos-admin", "arnur-admin",
+                                          "support-admin", "admin-victories"))
+      and _me.count('data-me-part="overview"') == 9 and "function meScreen(name)" in web and "function mirrorMeBadges()" in web
+      and '#view-me[data-me-screen="wins"] > .me-part:not([data-me-part="wins"])' in css)
 check("CSP: no inline <script> code or style= attributes added",
       not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html) and " style=" not in html)
 
