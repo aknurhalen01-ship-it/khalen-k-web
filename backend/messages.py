@@ -231,6 +231,31 @@ MESSAGES = {
         "ru": "Этот Telegram уже привязан к другому аккаунту",
         "en": "This Telegram is already linked to another account",
     },
+    "account_banned": {
+        "kk": "Аккаунтты әкімші бұғаттады. Себебі: {reason}. Күні: {date}. Шағымдану: t.me/khalen_k",
+        "ru": "Аккаунт заблокирован администратором. Причина: {reason}. Дата: {date}. Обжалование: t.me/khalen_k",
+        "en": "This account was blocked by the administrator. Reason: {reason}. Date: {date}. Appeal: t.me/khalen_k",
+    },
+    "ban_protected": {
+        "kk": "Әкімшінің есептік жазбасын бұғаттауға болмайды.",
+        "ru": "Учётную запись администратора заблокировать нельзя.",
+        "en": "The administrator account cannot be blocked.",
+    },
+    "ban_reason_len": {
+        "kk": "Бұғаттау себебін 3-тен 300 таңбаға дейін көрсетіңіз.",
+        "ru": "Укажите причину блокировки: от 3 до 300 символов.",
+        "en": "Give a blocking reason of 3 to 300 characters.",
+    },
+    "not_banned": {
+        "kk": "Бұл аккаунт бұғатталмаған.",
+        "ru": "Этот аккаунт не заблокирован.",
+        "en": "This account is not blocked.",
+    },
+    "bad_status": {
+        "kk": "Сүзгі мәні жарамсыз.",
+        "ru": "Недопустимое значение фильтра.",
+        "en": "Invalid filter value.",
+    },
     "reset_link_bad": {
         "kk": "Құпиясөзді ауыстыру сілтемесі жарамсыз немесе мерзімі өткен. Жаңа сілтеме сұраңыз.",
         "ru": "Ссылка для смены пароля недействительна или устарела. Запросите новую ссылку.",

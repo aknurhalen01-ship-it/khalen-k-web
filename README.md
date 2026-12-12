@@ -61,6 +61,9 @@ $s=(Invoke-RestMethod https://khalen-k.com/api/status).attestation; $c=$s.commit
   15 минут, сайт показывает таймер). Ссылка открывает форму нового пароля сразу; токен в ссылке стоит после `#`, на
   сервер и в Referer не уходит, в БД — только его HMAC. До смены пароля аккаунт не меняется; после неё все прежние
   сеансы завершаются. Администратор и аккаунты Google так не восстанавливаются.
+- **Блокировка аккаунтов без удаления данных:** администратор в окне «Управление аккаунтами» (серверная пагинация,
+  поиск, фильтр) блокирует аккаунт с причиной — она очищается от ИИН, телефонов, e-mail и ФИО; все сеансы завершаются
+  сразу, вход и восстановление пароля закрыты (при попытке сброса — уведомление с причиной на e-mail или в Telegram), журнал `admin_actions` без IP. Учётная запись администратора защищена.
 - **Поддержка без слежки:** в разделе «Поддержать» нет виджетов, скриптов, `iframe` и трекеров DonationAlerts —
   только внешняя ссылка с `target="_blank" rel="noopener noreferrer"`. До осознанного клика сторонний сервис не
   получает ни IP-адрес посетителя, ни адрес страницы.
@@ -171,6 +174,10 @@ Maintenance mode is the `sleep_mode` flag (currently off).
   later, the site shows a countdown). The link opens the new-password form at once; its token sits after `#`, never
   reaches the server or a Referer, the DB keeps only its HMAC. Until the password change the account is not changed;
   after it every earlier session ends. The administrator and Google accounts cannot be recovered this way.
+- **Blocking accounts without deleting data:** in the «Manage accounts» window (server-side pages, search, filter) the
+  administrator blocks an account with a reason — cleared of IINs, phone numbers, e-mails and names; every session ends
+  at once, sign-in and password recovery are closed (a recovery attempt gets a notice with the reason by e-mail or Telegram), an `admin_actions` log without IPs. The administrator account is
+  protected.
 - **Support without tracking:** the «Support» section has no DonationAlerts widgets, scripts, `iframe`s or trackers —
   only an external link with `target="_blank" rel="noopener noreferrer"`. Until a deliberate click the third-party
   service receives neither the visitor's IP address nor the page address.

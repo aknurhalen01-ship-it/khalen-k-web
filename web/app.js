@@ -820,7 +820,7 @@ $('#nick-tip-dismiss').addEventListener('click', () => {
 
 /* ---- Google sign-in: the button is a plain link to /api/auth/google; the backend redirects
    back to /?auth=<result>#account. Only that short result code travels in the URL. */
-const OAUTH_KIND = { google_ok: 'ok', google_new: 'ok', google_cancelled: 'err', google_state: 'err', google_error: 'err', google_unavailable: 'err' };
+const OAUTH_KIND = { google_ok: 'ok', google_new: 'ok', google_cancelled: 'err', google_state: 'err', google_error: 'err', google_unavailable: 'err', google_banned: 'err' };
 let oauthError = null;          // kept so the message can be re-rendered in another language
 function handleOAuthResult() {
   const params = new URLSearchParams(location.search);
@@ -848,6 +848,7 @@ async function loadMe() {
   const r = await api('me');
   user = r.ok ? r.data : null;
   renderUser();
+  if (r.status === 403 && r.data && r.data.code === 'account_banned') $('#auth-msg').textContent = r.data.detail;
   if (!authKnown) { authKnown = true; applySleep(); if (location.hash === '#me') route(); }
 }
 
@@ -880,8 +881,8 @@ async function loadAdmin() {
   msg.textContent = '';
   $('#admin-refresh').disabled = true;
   try {
-    const [s, u, v] = await Promise.all([api('admin/stats'), api('admin/users'), api('admin/victories')]);
-    if (!s.ok || !u.ok || !v.ok) { msg.textContent = apiError([s, u, v].find((x) => !x.ok)); return; }
+    const [s, v] = await Promise.all([api('admin/stats'), api('admin/victories')]);
+    if (!s.ok || !v.ok) { msg.textContent = apiError([s, v].find((x) => !x.ok)); return; }
     const st = s.data;
     const period = (title, data) => h('article', { class: 'stat-card' },
       h('h3', null, title),
@@ -900,12 +901,10 @@ async function loadAdmin() {
       st.days.map((d) => h('tr', null, h('td', null, fmtDay(d.date)), h('td', null, fmtNum(d.unique_visitors)),
         h('td', null, fmtNum(d.page_views)), h('td', null, fmtNum(d.ai_analyses)),
         h('td', null, fmtNum(d.registrations)), h('td', null, fmtNum(d.victories_posted)))));
-    $('#admin-users-count').textContent = `· ${u.data.length}`;
-    table($('#admin-users'), ['ID', t('me.col.nick'), t('me.col.method'), t('me.col.created'), t('me.col.requests')],
-      u.data.map((x) => h('tr', null, h('td', null, x.id),
-        h('td', null, x.username, x.is_admin ? h('span', { class: 'tag live' }, t('me.admin')) : null),
-        h('td', null, x.auth_method === 'google' ? 'Google' : t('me.password')),
-        h('td', null, fmtDateTime(x.created_at)), h('td', null, fmtNum(x.requests_today)))));
+    // the account list itself lives in the «Manage accounts» window (server-side pages) — here only the summary
+    $('#acc-sum-all').textContent = fmtNum(st.users_total);
+    $('#acc-sum-active').textContent = fmtNum(st.users_total - (st.users_banned || 0));
+    $('#acc-sum-banned').textContent = fmtNum(st.users_banned || 0);
     table($('#admin-victories'), ['ID', t('me.col.title'), t('me.col.author'), t('me.col.date'), ''],
       v.data.map((x) => h('tr', null, h('td', null, x.id),
         h('td', null, x.title || '—', x.is_demo ? h('span', { class: 'tag demo' }, t('feed.demo')) : null),
@@ -929,6 +928,128 @@ async function deleteVictory(x) {
   loadAdmin();
 }
 $('#admin-refresh').addEventListener('click', loadAdmin);
+
+/* ---- «Manage accounts» window: ONE server page at a time (≤ 25 rows), search by nickname / ID, a status filter,
+   blocking with a reason (anonymised on the server) and unblocking. Nothing is rendered on the «ME» page itself. */
+const acc = { page: 1, pages: 1, q: '', status: 'all', busy: false, target: null };
+let accSearchTimer = null;
+const ACC_CHANNEL = { email: 'Email', telegram: 'Telegram', google: 'Google' };
+function accRow(x) {
+  const status = x.is_banned
+    ? h('span', { class: 'acc-status banned' }, t('me.accStatusBanned'))
+    : h('span', { class: 'acc-status active' }, t('me.accStatusActive'));
+  const action = x.protected ? null : x.is_banned
+    ? h('button', { class: 'btn small ghost', type: 'button', onclick: () => accUnban(x) }, t('me.accUnban'))
+    : h('button', { class: 'btn small danger-inline', type: 'button', onclick: () => accBanOpen(x) }, t('me.accBan'));
+  const history = (x.actions || []).length
+    ? h('details', { class: 'acc-history' }, h('summary', null, t('me.accHistory')),
+      h('ul', null, x.actions.map((a) => h('li', null,
+        `${fmtDateTime(a.created_at)} · ${t(a.action === 'ban' ? 'me.accActBan' : 'me.accActUnban')}${a.reason ? ' — ' + a.reason : ''}`))))
+    : null;
+  return h('li', { class: 'acc-row' + (x.is_banned ? ' is-banned' : '') },
+    h('div', { class: 'acc-main' },
+      h('span', { class: 'acc-id' }, '#' + x.id),
+      h('b', { class: 'acc-name' }, x.username),
+      x.is_admin ? h('span', { class: 'tag live' }, t('me.admin')) : null,
+      status),
+    h('div', { class: 'acc-meta muted small' },
+      `${fmtDate(new Date(x.created_at))} · ${ACC_CHANNEL[x.channel] || '—'} · ${t('me.col.requests')}: ${fmtNum(x.requests_today)}`),
+    x.is_banned ? h('p', { class: 'acc-reason' },
+      t('me.accReasonShown', { reason: x.ban_reason || '—', date: x.banned_at ? fmtDateTime(x.banned_at) : '—' })) : null,
+    history,
+    action ? h('div', { class: 'acc-actions' }, action) : null);
+}
+async function accLoad() {
+  if (acc.busy) return;
+  acc.busy = true;
+  const list = $('#acc-list');
+  list.setAttribute('aria-busy', 'true');
+  $('#acc-msg').textContent = '';
+  try {
+    const qs = new URLSearchParams({ page: acc.page, limit: 25, q: acc.q, status: acc.status });
+    const r = await api('admin/accounts?' + qs);
+    if (!r.ok) { $('#acc-msg').textContent = apiError(r); return; }
+    const d = r.data;
+    acc.page = d.page;
+    acc.pages = d.pages;
+    list.replaceChildren(...d.items.map(accRow));
+    $('#acc-empty').hidden = d.items.length > 0;
+    for (const k of ['all', 'active', 'banned']) $('#acc-n-' + k).textContent = fmtNum(d.counts[k]);
+    $('#acc-page').textContent = t('me.accPage', { p: d.page, n: d.pages });
+    $('#acc-prev').disabled = d.page <= 1;
+    $('#acc-next').disabled = d.page >= d.pages;
+  } catch (_) {
+    $('#acc-msg').textContent = t('err.network');
+  } finally {
+    acc.busy = false;
+    list.removeAttribute('aria-busy');
+  }
+}
+function accShowBrowse() {
+  acc.target = null;
+  $('#ban-panel').hidden = true;
+  $('#acc-browse').hidden = false;
+}
+$('#acc-open').addEventListener('click', () => {
+  accShowBrowse();
+  $('#acc-msg').textContent = '';
+  const dlg = $('#accounts-dlg');
+  if (!dlg.open) dlg.showModal();
+  accLoad();
+});
+$('#acc-q').addEventListener('input', (e) => {
+  clearTimeout(accSearchTimer);
+  accSearchTimer = setTimeout(() => { acc.q = e.target.value.trim(); acc.page = 1; accLoad(); }, 300);
+});
+$$('#accounts-dlg .acc-filter button').forEach((b) => b.addEventListener('click', () => {
+  acc.status = b.dataset.status;
+  acc.page = 1;
+  $$('#accounts-dlg .acc-filter button').forEach((x) => x.classList.toggle('active', x === b));
+  accLoad();
+}));
+$('#acc-prev').addEventListener('click', () => { if (acc.page > 1) { acc.page -= 1; accLoad(); } });
+$('#acc-next').addEventListener('click', () => { if (acc.page < acc.pages) { acc.page += 1; accLoad(); } });
+function accBanOpen(x) {
+  acc.target = x;
+  $('#acc-browse').hidden = true;
+  $('#ban-panel').hidden = false;
+  $('#ban-title').textContent = t('me.accBanTitle', { id: x.id, name: x.username });
+  $('#ban-reason').value = '';
+  $('#ban-count').textContent = '0';
+  $('#acc-msg').textContent = '';
+  $('#ban-reason').focus();
+}
+$('#ban-reason').addEventListener('input', (e) => { $('#ban-count').textContent = String(e.target.value.length); });
+$('#ban-cancel').addEventListener('click', accShowBrowse);
+$('#ban-panel').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const x = acc.target;
+  const reason = $('#ban-reason').value.trim();
+  if (!x) return;
+  if (reason.length < 3 || reason.length > 300) { $('#acc-msg').textContent = t('me.accBanShort'); return; }
+  $('#ban-submit').disabled = true;
+  try {
+    const r = await postJson(`admin/accounts/${x.id}/ban`, { reason });
+    if (!r.ok) { $('#acc-msg').textContent = apiError(r); return; }
+    accShowBrowse();
+    toast(t('me.accBannedToast', { id: x.id }));
+    await accLoad();
+    loadAdmin();
+  } catch (_) {
+    $('#acc-msg').textContent = t('err.network');
+  } finally {
+    $('#ban-submit').disabled = false;
+  }
+});
+async function accUnban(x) {
+  if (!confirm(t('me.accUnbanConfirm', { id: x.id, name: x.username }))) return;
+  const r = await postJson(`admin/accounts/${x.id}/unban`, {}).catch(() => null);
+  if (!r) { $('#acc-msg').textContent = t('err.network'); return; }
+  if (!r.ok) { $('#acc-msg').textContent = apiError(r); return; }
+  toast(t('me.accUnbannedToast', { id: x.id }));
+  await accLoad();
+  loadAdmin();
+}
 
 // sleep-mode switch in «ME»
 $('#sleep-toggle').addEventListener('change', async (e) => {

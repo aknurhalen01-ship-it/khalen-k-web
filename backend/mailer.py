@@ -85,6 +85,9 @@ NOREPLY = {
 }
 
 
+APPEAL_URL = "https://t.me/khalen_k"
+
+
 def _noreply(*langs: str) -> str:
     """The no-reply note in the letter's language(s): one language for an invitation, ҚАЗ / РУС / ENG otherwise."""
     return "\n".join(NOREPLY[lang] for lang in (langs or ("ru", "kk", "en")))
@@ -187,6 +190,28 @@ def code_email(code: str) -> tuple[str, str]:
             f"The server does not store your e-mail — only its irreversible hash.\n\n"
             f"Если вы не запрашивали код, просто проигнорируйте письмо.\n"
             f"Егер сіз сұрамаған болсаңыз, хатты елемеңіз. If you did not request it, ignore this e-mail.\n\n"
+            f"Khalen K\n{SITE}\n\n{_noreply()}\n")
+    return subject, text
+
+
+def ban_email(reason: str) -> tuple[str, str]:
+    """Sent INSTEAD of a reset link when a blocked account asks for password recovery: plain text only (no HTML),
+    KZ / RU / EN, the administrator's (already anonymised) reason and the appeal contact. A service e-mail, not a
+    mailing: no List-Unsubscribe. The address lives only in memory for this one send."""
+    why = _one_line(reason) or "—"
+    subject = "Khalen K: аккаунт заблокирован / аккаунт бұғатталды / account blocked"
+    text = (f"Здравствуйте! Поступил запрос на восстановление пароля Khalen K для аккаунта, привязанного к этому адресу.\n"
+            f"Аккаунт заблокирован администратором в связи с: {why}\n"
+            f"Восстановление пароля недоступно. Обжаловать блокировку: {APPEAL_URL}\n\n"
+            f"Сәлеметсіз бе! Осы мекенжайға байланыстырылған Khalen K аккаунтының құпиясөзін қалпына келтіру сұралды.\n"
+            f"Аккаунтты әкімші мына себеппен бұғаттады: {why}\n"
+            f"Құпиясөзді қалпына келтіру қолжетімсіз. Бұғаттауға шағымдану: {APPEAL_URL}\n\n"
+            f"Hello! Password recovery was requested for the Khalen K account linked to this address.\n"
+            f"The account was blocked by the administrator for: {why}\n"
+            f"Password recovery is not available. To appeal the block: {APPEAL_URL}\n\n"
+            f"Сервер не хранит ваш e-mail — только его необратимый хеш.\n"
+            f"Сервер e-mail-ыңызды сақтамайды — тек оның қайтымсыз хешін.\n"
+            f"The server does not store your e-mail — only its irreversible hash.\n\n"
             f"Khalen K\n{SITE}\n\n{_noreply()}\n")
     return subject, text
 

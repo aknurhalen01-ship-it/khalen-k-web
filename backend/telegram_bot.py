@@ -86,6 +86,14 @@ RESET_NONE = {
     "ru": "⚠️ Этот Telegram не подтверждён ни в одном аккаунте Khalen K со входом по паролю — восстановление невозможно.",
     "en": "⚠️ This Telegram is not confirmed for any Khalen K account that signs in with a password — recovery is not possible.",
 }
+RESET_BANNED = {
+    "kk": "⛔ Бұл чатқа байланыстырылған Khalen K аккаунтын әкімші мына себеппен бұғаттады: {reason}\n"
+          "Құпиясөзді қалпына келтіру қолжетімсіз. Бұғаттауға шағымдану: https://t.me/khalen_k",
+    "ru": "⛔ Аккаунт Khalen K, привязанный к этому чату, заблокирован администратором в связи с: {reason}\n"
+          "Восстановление пароля недоступно. Обжаловать блокировку: https://t.me/khalen_k",
+    "en": "⛔ The Khalen K account linked to this chat was blocked by the administrator for: {reason}\n"
+          "Password recovery is not available. To appeal the block: https://t.me/khalen_k",
+}
 RESET_OLD = {
     "kk": "⚠️ Бұл қалпына келтіру сілтемесі ескірген. Сайттан немесе /reset командасымен жаңасын сұраңыз.",
     "ru": "⚠️ Эта ссылка восстановления устарела. Запросите новую на сайте или командой /reset.",
@@ -278,6 +286,8 @@ async def handle_update(upd: dict, token: str, store) -> None:
             await send(token, chat_id, RESET_LINK[lang].format(url=value))
         elif res == "wait":
             await send(token, chat_id, RESET_WAIT[lang].format(t=f"{int(value) // 60:02d}:{int(value) % 60:02d}"))
+        elif res == "banned":
+            await send(token, chat_id, RESET_BANNED[lang].format(reason=html.escape(str(value))))  # parse_mode HTML
         else:
             await send(token, chat_id, RESET_NONE[lang])
     elif cmd == "/start" and arg.strip().startswith("reset_"):

@@ -386,6 +386,17 @@ check("Terms §1 (KZ / RU / EN): voluntary support under 42-VI, not a payment fo
 check("legal documents: the same edition v2.8-2026 (no new consent), the clarification date shown",
       app.CONSENT_VERSION == "v2.8-2026" and html.count("уточнения от 12.12.2026") == 2
       and html.count("clarified 12.12.2026") == 2 and html.count("нақтылаулар 12.12.2026") == 2)
+check("Terms §3 / §4 / §6 and Privacy §3 (KZ / RU / EN): blocking an account without deleting it, appeal via t.me/khalen_k",
+      html.count("ограничить (заблокировать) доступ к аккаунту") == 1 and "қолжетімділікті шектеуге" in html
+      and "may restrict (block) access to an account" in html
+      and "может повлечь блокировку аккаунта" in html and "аккаунтты бұғаттауға әкелуі мүмкін" in html
+      and "may lead to the account being blocked" in html
+      and "удалить аккаунт заблокированного пользователя можно по его обращению" in html
+      and "бұғатталған пайдаланушының аккаунтын" in html and "deleted on their request to the administration" in html
+      and "журнал блокировок и разблокировок" in html and "бұғаттау мен бұғаттан шығару журналы" in html
+      and "the log of blocks and unblocks" in html and html.count("t.me/khalen_k") >= 9
+      and "используется однократно в оперативной памяти, чтобы отправить на него уведомление о блокировке" in html
+      and "жедел жадта бір рет қана" in html and "is used once, in memory only, to send it a notice of the block" in html)
 check("Terms §3 / Privacy §3 (KZ / RU / EN): password recovery by a one-time 15-minute link, no 6-digit code any more",
       "одноразовый 6-значный код, действующий 15 минут" not in html and "разового 6-значного кода" not in html
       and "6 санды код жібереді" not in html

@@ -880,3 +880,28 @@ dialog.support-dlg h2 { margin-bottom:8px; }
 .support-legal a { color:inherit; }
 .legal-links a.foot-support { color:var(--sup-fg); font-weight:600; }
 @media (prefers-reduced-motion: reduce) { .btn.support-btn:hover { filter:none; } }
+
+/* «ME» → «Manage accounts» window (one server page at a time) */
+.acc-summary .acc-counts { display:grid; grid-template-columns:auto 1fr; gap:4px 16px; margin:8px 0 14px; }
+.acc-summary .acc-counts dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums; }
+dialog.accounts-dlg { width:min(820px, calc(100vw - 16px)); }
+.acc-toolbar { display:flex; flex-direction:column; gap:10px; margin:10px 0 12px; }
+.acc-toolbar input { width:100%; }
+.acc-filter .acc-n { opacity:.7; font-variant-numeric:tabular-nums; }
+.acc-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+.acc-row { border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--field); }
+.acc-row.is-banned { border-color:var(--before-line); background:var(--before-bg); }
+.acc-main { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.acc-id { font-variant-numeric:tabular-nums; color:var(--muted); }
+.acc-name { overflow-wrap:anywhere; }
+.acc-status { font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; border:1px solid var(--line); }
+.acc-status.active { color:var(--fg); }
+.acc-status.banned { color:var(--err); border-color:var(--before-line); }
+.acc-meta { margin-top:4px; }
+.acc-reason { margin:6px 0 0; font-size:14px; overflow-wrap:anywhere; }
+.acc-history { margin-top:6px; font-size:13px; }
+.acc-history ul { margin:6px 0 0; padding-left:18px; overflow-wrap:anywhere; }
+.acc-actions { margin-top:8px; display:flex; justify-content:flex-end; }
+.acc-pager { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:12px; }
+#ban-panel textarea { width:100%; }
+#ban-panel .btn-row { margin-top:10px; }

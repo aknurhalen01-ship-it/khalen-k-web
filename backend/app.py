@@ -362,6 +362,15 @@ CREATE TABLE IF NOT EXISTS analytics_uniques (
     visitor_hash TEXT NOT NULL,     -- HMAC-SHA256(date|IP|User-Agent, ANALYTICS_SALT), the IP is never stored
     PRIMARY KEY (date, visitor_hash)
 );
+-- the administrator's account actions: the account number, the action, the anonymised reason and the time — no IP
+CREATE TABLE IF NOT EXISTS admin_actions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    action     TEXT NOT NULL CHECK (action IN ('ban', 'unban')),
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reason     TEXT,                    -- ban only, after scrub_pii (IIN / phones / e-mail / names removed)
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_actions_user ON admin_actions(user_id);
 DROP TABLE IF EXISTS password_resets;           -- v1 (6-digit codes): only temporary rows of <= 15 minutes
 CREATE TABLE IF NOT EXISTS password_reset_links (   -- password recovery v2: a one-time link, 15 min, hashes only
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -476,6 +485,10 @@ USER_MIGRATIONS = {
     "verified_hash": "ALTER TABLE users ADD COLUMN verified_hash TEXT",
     # bumped by a password reset: every session token issued before carries an older «ep» and stops working
     "session_epoch": "ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0",
+    # blocking by the administrator: the account and its data stay, sign-in / recovery / functions are closed
+    "is_banned": "ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0",
+    "ban_reason": "ALTER TABLE users ADD COLUMN ban_reason TEXT",
+    "banned_at": "ALTER TABLE users ADD COLUMN banned_at TEXT",
 }
 
 
@@ -815,6 +828,23 @@ def is_protected_account(row) -> bool:
     return bool(row is not None and (str(row["username_lc"] or "").strip().lower() == ADMIN_LOGIN or row["is_admin"] == 1))
 
 
+def is_banned_row(row) -> bool:
+    return bool(row is not None and int(row["is_banned"] or 0) == 1)
+
+
+def _ban_date(iso: str | None) -> str:
+    """DD.MM.YYYY (UTC) — the format of official documents in Kazakhstan."""
+    try:
+        return dt.datetime.fromisoformat(iso).strftime("%d.%m.%Y")
+    except (TypeError, ValueError):
+        return "—"
+
+
+def banned_error(row) -> "CodedError":
+    """403 account_banned: the administrator's (already anonymised) reason and the date, framed in the UI language."""
+    return CodedError(403, "account_banned", tr("account_banned", reason=row["ban_reason"] or "—", date=_ban_date(row["banned_at"])))
+
+
 def bump(conn: sqlite3.Connection, metric: str, n: int = 1, day: str | None = None) -> None:
     conn.execute("INSERT INTO analytics_daily (date, metric, count) VALUES (?, ?, ?) "
                  "ON CONFLICT(date, metric) DO UPDATE SET count = count + excluded.count",
@@ -888,8 +918,10 @@ def current_user(request: Request) -> sqlite3.Row:
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         if row is None:
             raise HTTPException(401, tr("user_not_found"))
-        if int(payload.get("ep", 0) or 0) != int(row["session_epoch"] or 0):   # issued before a password reset
+        if int(payload.get("ep", 0) or 0) != int(row["session_epoch"] or 0):   # issued before a password reset / a ban
             raise HTTPException(401, tr("session_invalid"))
+        if is_banned_row(row):                   # defence in depth: a ban already ended every session (epoch + 1)
+            raise banned_error(row)
         today = _today()
         if row["last_reset_date"] != today:
             conn.execute("UPDATE users SET daily_requests_used = 0, last_reset_date = ? "
@@ -1174,14 +1206,16 @@ def login(creds: Credentials, response: Response):
     username = creds.username.strip()
     password = creds.password.encode("utf-8")[:72]
     with db() as conn:
-        row = conn.execute("SELECT id, username, password_hash, is_admin, username_lc FROM users WHERE username_lc = ?",
-                           (username_key(username),)).fetchone()
+        row = conn.execute("SELECT id, username, password_hash, is_admin, username_lc, is_banned, ban_reason, banned_at "
+                           "FROM users WHERE username_lc = ?", (username_key(username),)).fetchone()
     stored = row["password_hash"].encode() if row else b""
     if not stored.startswith(b"$2"):           # unknown user or a Google-only account
         bcrypt.checkpw(password, _DUMMY_HASH)
         raise HTTPException(401, tr("bad_credentials"))
     if not bcrypt.checkpw(password, stored):
         raise HTTPException(401, tr("bad_credentials"))
+    if is_banned_row(row):                       # only after the right password: guessing cannot reveal a ban
+        raise banned_error(row)
     # signing in works during sleep mode too: «SOS: Paws» runs 24/7 (everything else still answers 503)
     token = _issue_token(response, row["id"])
     return {"username": row["username"], "access_token": token, "token_type": "bearer"}
@@ -1233,7 +1267,7 @@ def _reset_target(conn: sqlite3.Connection, channel: str, chash: str):
     """The account whose CONFIRMED contact has this HMAC — only a password account, never the administrator."""
     row = conn.execute("SELECT * FROM users WHERE contact_verified = 1 AND verified_channel = ? AND verified_hash = ?",
                        (channel, chash)).fetchone()
-    if row is None or is_protected_account(row) or not str(row["password_hash"] or "").startswith("$2"):
+    if row is None or is_protected_account(row) or is_banned_row(row) or not str(row["password_hash"] or "").startswith("$2"):
         return None
     return row
 
@@ -1289,6 +1323,20 @@ async def _send_reset_mail(email: str, link: str) -> None:
         print("password-reset: mail failed", flush=True)           # no address, no link
 
 
+async def _send_ban_mail(email: str, reason: str) -> None:
+    subject, text = mailer.ban_email(reason)     # plain text, no HTML
+    res = await mailer.send_email(email, subject, text)
+    if not res["ok"]:
+        print("password-reset: ban notice failed", flush=True)     # no address, no reason
+
+
+def _banned_target(conn: sqlite3.Connection, channel: str, chash: str):
+    """The blocked (non-administrator) account confirmed with this contact, else None."""
+    row = conn.execute("SELECT * FROM users WHERE contact_verified = 1 AND verified_channel = ? AND verified_hash = ?",
+                       (channel, chash)).fetchone()
+    return row if is_banned_row(row) and not is_protected_account(row) else None
+
+
 @app.post("/api/password/reset/email")
 async def password_reset_email(body: ResetEmailIn, background: BackgroundTasks):
     """Step 1 (e-mail): {"sent": true, "retry_after": 900} for ANY well-formed address; a repeat within 15 minutes
@@ -1317,27 +1365,36 @@ async def password_reset_email(body: ResetEmailIn, background: BackgroundTasks):
     def prepare():
         with db() as conn:
             user = _reset_target(conn, "email", chash)
-            if user is None or not _claim_cooldown(conn, _cooldown_key("user", user["id"])):
+            if user is None:
+                # a blocked account: no link — a plain-text notice with the reason instead (same answer on the site)
+                banned = _banned_target(conn, "email", chash)
+                if banned is None or not _claim_cooldown(conn, _cooldown_key("user", banned["id"])):
+                    return None
+                return "ban", banned["ban_reason"] or "—"
+            if not _claim_cooldown(conn, _cooldown_key("user", user["id"])):
                 return None
-            return _new_reset_link(conn, user["id"], "email")
+            return "link", _new_reset_link(conn, user["id"], "email")
 
-    link = await run_in_threadpool(prepare)
-    if link is not None:                         # sent after the answer: the same timing for a found / unknown address
-        background.add_task(_send_reset_mail, email, link)
-    del email, link
+    job = await run_in_threadpool(prepare)
+    if job is not None:                          # sent after the answer: the same timing for a found / unknown address
+        background.add_task(_send_reset_mail if job[0] == "link" else _send_ban_mail, email, job[1])
+    del email, job
     return {"sent": True, "retry_after": int(RESET_COOLDOWN.total_seconds())}
 
 
 def telegram_reset_link(chat_id: str) -> tuple[str, object]:
     """Called by the bot on «/start reset» or «/reset»: ("ok", url) — the account confirmed with this chat gets a link
-    (sent to this chat only); ("wait", seconds) — the 15-minute cooldown is running; ("none", None) — no password
-    account (or the administrator / a Google-only account) has this chat."""
+    (sent to this chat only); ("wait", seconds) — the 15-minute cooldown is running; ("banned", reason) — the account is
+    blocked by the administrator (the bot sends the reason to this chat only); ("none", None) — no password account (or the administrator / a Google-only account)
+    has this chat."""
     chash = contact_hash("telegram", str(chat_id).strip())
     with db() as conn:
         _reset_cleanup(conn)
         user = _reset_target(conn, "telegram", chash)
         if user is None:
-            return "none", None
+            banned = _banned_target(conn, "telegram", chash)
+            # the bot talks only to the owner of this chat, so it may say why the account is blocked
+            return ("banned", banned["ban_reason"] or "—") if banned is not None else ("none", None)
         tkey, ukey = _cooldown_key("tg", chash), _cooldown_key("user", user["id"])
         left = _cooldown_left(conn, tkey, ukey)
         if left or not _claim_cooldown(conn, tkey):
@@ -1355,7 +1412,8 @@ def _reset_link_user(conn: sqlite3.Connection, token: str):
     if link is None:
         return None, None
     user = conn.execute("SELECT * FROM users WHERE id = ?", (link["user_id"],)).fetchone()
-    if user is None or is_protected_account(user) or not str(user["password_hash"] or "").startswith("$2"):
+    if (user is None or is_protected_account(user) or is_banned_row(user)
+            or not str(user["password_hash"] or "").startswith("$2")):
         return None, None
     return link, user
 
@@ -1491,6 +1549,10 @@ def google_callback(request: Request, code: str = "", state: str = "", error: st
         return _auth_redirect("google_error")
     user_id, created = google_user(sub)
     del sub, id_token
+    with db() as conn:
+        banned = is_banned_row(conn.execute("SELECT is_banned FROM users WHERE id = ?", (user_id,)).fetchone())
+    if banned:                                   # no session; the reason is NOT put into the URL
+        return _auth_redirect("google_banned")
     resp = _auth_redirect("google_new" if created else "google_ok")
     _issue_token(resp, user_id)
     return resp
@@ -2373,6 +2435,7 @@ def admin_stats(_admin: sqlite3.Row = Depends(admin_user)):
     with db() as conn:
         rows = conn.execute("SELECT date, metric, count FROM analytics_daily").fetchall()
         users_total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        users_banned = conn.execute("SELECT COUNT(*) FROM users WHERE is_banned = 1").fetchone()[0]
         victories_total = conn.execute("SELECT COUNT(*) FROM victories WHERE is_demo = 0").fetchone()[0]
     per_day: dict[str, dict[str, int]] = {}
     for r in rows:
@@ -2389,7 +2452,7 @@ def admin_stats(_admin: sqlite3.Row = Depends(admin_user)):
     return {
         "today": total([days[0]]), "last7": total(days[:7]), "all_time": total(),
         "days": [{"date": d, **{k: per_day.get(d, {}).get(k, 0) for k in METRICS}} for d in days],
-        "users_total": users_total, "victories_total": victories_total,
+        "users_total": users_total, "users_banned": users_banned, "victories_total": victories_total,
         "generated_at": _iso(_utcnow()),
     }
 
@@ -2483,6 +2546,114 @@ def admin_users(_admin: sqlite3.Row = Depends(admin_user)):
              "created_at": r["created_at"],
              "requests_today": r["daily_requests_used"] if r["last_reset_date"] == today else 0,
              "is_admin": is_admin_row(r)} for r in rows]
+
+
+# ---- account management: a paginated list (the «Manage accounts» window) + blocking without deleting anything.
+# The reason is anonymised by scrub_pii BEFORE it is stored; a ban ends every session at once (session_epoch + 1) and
+# deletes a live password-reset link; every ban / unban goes to admin_actions (account number, action, reason, time).
+ACCOUNT_STATUS = ("all", "active", "banned")
+# fixed SQL only: the search and the status are ? parameters (no f-string query)
+_ACC_SEARCH = "(? = '' OR id = ? OR username_lc LIKE ? ESCAPE '\\')"
+_ACC_STATUS = "(? = 'all' OR (? = 'banned' AND is_banned = 1) OR (? = 'active' AND is_banned = 0))"
+_ACC_COUNTS_SQL = ("SELECT COUNT(*), COALESCE(SUM(is_banned = 0), 0), COALESCE(SUM(is_banned = 1), 0) "
+                   "FROM users WHERE " + _ACC_SEARCH)
+_ACC_PAGE_SQL = "SELECT * FROM users WHERE " + _ACC_SEARCH + " AND " + _ACC_STATUS + " ORDER BY id DESC LIMIT ? OFFSET ?"
+BAN_REASON_MIN, BAN_REASON_MAX = 3, 300
+
+
+class BanIn(BaseModel):
+    reason: str = Field(max_length=2000)
+
+
+def _account_item(r, today: str, actions: list) -> dict:
+    channel = "google" if r["google_sub_hash"] else (r["verified_channel"] if r["contact_verified"] else None)
+    return {"id": r["id"], "username": r["username"], "created_at": r["created_at"], "channel": channel,
+            "requests_today": r["daily_requests_used"] if r["last_reset_date"] == today else 0,
+            "is_admin": is_admin_row(r), "protected": is_protected_account(r),
+            "is_banned": is_banned_row(r), "ban_reason": r["ban_reason"], "banned_at": r["banned_at"],
+            "actions": actions}
+
+
+def _account_actions(conn: sqlite3.Connection, ids: list[int]) -> dict[int, list]:
+    out: dict[int, list] = {i: [] for i in ids}
+    if ids:
+        for a in conn.execute("SELECT user_id, action, reason, created_at FROM admin_actions "
+                              "WHERE user_id IN (SELECT value FROM json_each(?)) ORDER BY id DESC", (json.dumps(ids),)):
+            if len(out[a["user_id"]]) < 5:
+                out[a["user_id"]].append({"action": a["action"], "reason": a["reason"], "created_at": a["created_at"]})
+    return out
+
+
+def _account_by_id(conn: sqlite3.Connection, user_id: int) -> dict:
+    r = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return _account_item(r, _today(), _account_actions(conn, [user_id])[user_id])
+
+
+@app.get("/api/admin/accounts")
+def admin_accounts(page: int = Query(1, ge=1, le=1_000_000), limit: int = Query(25, ge=1, le=1000),
+                   q: str = Query("", max_length=64), status: str = Query("all", max_length=10),
+                   _admin: sqlite3.Row = Depends(admin_user)):
+    """One page of accounts (newest first): search by a part of the nickname or by the exact ID, a status filter."""
+    if status not in ACCOUNT_STATUS:
+        raise CodedError(400, "bad_status", tr("bad_status"))
+    limit = min(50, max(10, limit))
+    q = q.strip()[:32]
+    like = "%" + q.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    by_id = int(q) if q.isdigit() and len(q) <= 12 else -1     # the exact ID, or no ID match at all
+    search = (q, by_id, like)
+    today = _today()
+    with db() as conn:
+        n_all, n_active, n_banned = conn.execute(_ACC_COUNTS_SQL, search).fetchone()
+        counts = {"all": n_all, "active": n_active, "banned": n_banned}
+        total = counts[status]
+        pages = max(1, -(-total // limit))
+        page = min(page, pages)
+        rows = conn.execute(_ACC_PAGE_SQL, (*search, status, status, status, limit, (page - 1) * limit)).fetchall()
+        actions = _account_actions(conn, [r["id"] for r in rows])
+    return {"items": [_account_item(r, today, actions[r["id"]]) for r in rows], "page": page, "limit": limit,
+            "total": total, "pages": pages, "counts": counts}
+
+
+@app.post("/api/admin/accounts/{user_id}/ban")
+def admin_ban(user_id: int, body: BanIn, admin: sqlite3.Row = Depends(admin_user)):
+    with db() as conn:
+        target = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if target is None:
+        raise HTTPException(404, tr("user_not_found"))
+    if is_protected_account(target) or target["id"] == admin["id"]:      # «khalen» and self-blocking: never
+        raise CodedError(403, "ban_protected", tr("ban_protected"))
+    reason = body.reason.strip()
+    if not BAN_REASON_MIN <= len(reason) <= BAN_REASON_MAX:
+        raise CodedError(400, "ban_reason_len", tr("ban_reason_len"))
+    reason = scrub_pii(reason)[0].strip()        # IIN / phones / e-mail / names removed BEFORE storing
+    if not BAN_REASON_MIN <= len(reason) <= BAN_REASON_MAX:
+        raise CodedError(400, "ban_reason_len", tr("ban_reason_len"))
+    now = _iso(_utcnow())
+    with db() as conn:                           # ONE transaction: flag + reason + every session ends + reset links + log
+        conn.execute("UPDATE users SET is_banned = 1, ban_reason = ?, banned_at = ?, session_epoch = session_epoch + 1 "
+                     "WHERE id = ?", (reason, now, user_id))
+        conn.execute("DELETE FROM password_reset_links WHERE user_id = ?", (user_id,))
+        conn.execute("INSERT INTO admin_actions (action, user_id, reason, created_at) VALUES ('ban', ?, ?, ?)",
+                     (user_id, reason, now))
+        item = _account_by_id(conn, user_id)
+    print("admin: ban", flush=True)              # no account, no login, no reason
+    return item
+
+
+@app.post("/api/admin/accounts/{user_id}/unban")
+def admin_unban(user_id: int, _admin: sqlite3.Row = Depends(admin_user)):
+    with db() as conn:
+        target = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if target is None:
+            raise HTTPException(404, tr("user_not_found"))
+        if not is_banned_row(target):
+            raise CodedError(409, "not_banned", tr("not_banned"))
+        conn.execute("UPDATE users SET is_banned = 0, ban_reason = NULL, banned_at = NULL WHERE id = ?", (user_id,))
+        conn.execute("INSERT INTO admin_actions (action, user_id, reason, created_at) VALUES ('unban', ?, NULL, ?)",
+                     (user_id, _iso(_utcnow())))
+        item = _account_by_id(conn, user_id)
+    print("admin: unban", flush=True)
+    return item
 
 
 @app.get("/api/admin/victories")
