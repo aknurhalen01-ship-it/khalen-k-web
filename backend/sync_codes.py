@@ -245,7 +245,7 @@ def fragment_phrase(words: list[str], shingles: Counter, k: int = 6, cap: int = 
         return " ".join(words)
     low = [w.lower() for w in words]
     for n in range(k, min(len(words), cap) + 1):
-        if shingles.get(tuple(low[n - k:n]), 0) == 1:
+        if shingles.get(hash(" ".join(low[n - k:n])), 0) == 1:
             return " ".join(words[:n])
     return " ".join(words[:min(len(words), cap)])
 
@@ -266,7 +266,9 @@ def parse_document(html: str, lang: str):
         page += b["text"].lower().split()
         for n in b["inline_notes"]:
             page += n.lower().split()
-    shingles = Counter(tuple(page[i:i + 6]) for i in range(max(0, len(page) - 5)))
+    # int hashes instead of 6-tuples of strings: far less memory on the 2.6 MB КоАП (MemoryMax=350M)
+    shingles = Counter(hash(" ".join(page[i:i + 6])) for i in range(max(0, len(page) - 5)))
+    del page
     arts, cur, part_anchor = [], None, None
     for b in blocks:
         text = b["text"]
@@ -368,9 +370,12 @@ def _build_tmp(tmp: str, only=None) -> dict:
                 t0 = time.time()
                 doc = fetch(ngr, lang, ctx)
                 html = doc.get("text_content") or ""
+                doc.pop("text_content", None)
                 if len(html) < 10000:
                     raise RuntimeError(f"{code}/{ngr}/{lang}: empty text ({len(html)} chars)")
                 arts = parse_document(html, lang)
+                kb = len(html) // 1024
+                del html
                 base = PAGE.format(lang=lang, ngr=ngr)
                 n_units = n_live = n_rep = 0
                 for a in arts:
@@ -408,7 +413,7 @@ def _build_tmp(tmp: str, only=None) -> dict:
                 s["live"] += n_live
                 s["repealed"] += n_rep
                 print(f"{code:5} {lang} {ngr}: {len(arts)} articles, {n_units} units ({n_rep} repealed), "
-                      f"{len(html) // 1024} KB, {time.time() - t0:.1f}s", flush=True)
+                      f"{kb} KB, {time.time() - t0:.1f}s", flush=True)
                 time.sleep(1.0)                       # be polite to adilet
     conn.execute("INSERT INTO articles_fts(articles_fts) VALUES ('optimize')")
     conn.execute("INSERT INTO meta VALUES ('synced_at', ?)", (dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),))
