@@ -122,6 +122,16 @@ ALERT = {"region": "ala", "category": "injured", "landmark": "Остановка
 REPORT = {"text": "Отвезли в клинику, всё хорошо", "photos": [jpeg()]}
 HOOK = [("x-telegram-bot-api-secret-token", "hook-secret")]
 
+# AI anti-spam (v78): this suite does not test the moderation — every check answers «ok»
+import gemini as _gm  # noqa: E402
+
+
+async def _mod_ok(*_a, **_k):
+    return {"verdict": "ok", "category": "none", "confidence": 0.99, "reason": "ok", "model": "mock"}
+
+
+_gm.moderate = _mod_ok
+
 with app.db() as c:
     admin_id = c.execute("INSERT INTO users (username, username_lc, password_hash, daily_requests_used, last_reset_date, "
                          "created_at, is_admin) VALUES ('khalen','khalen','!',0,?,?,1)", (app._today(), app._now_iso())).lastrowid
@@ -239,7 +249,7 @@ s, d = call("GET", "/api/me", None, tok4)
 check("…while /api/me still works (profile, consent button, account deletion stay reachable)", s == 200 and d["consent_current"] is False, (s, d))
 s, d = call("POST", "/api/consent", {"consent": True}, tok4)
 s, d = call("POST", "/api/sos", ALERT, tok4)
-check("after «Confirm» the same user can post an SOS alert", s == 201, (s, d))
+check("after «Confirm» the same user can post an SOS alert (202: the AI check in the background)", s == 202, (s, d))
 alert1 = d["id"]
 
 # ---------------------------------------------------------------- 5. closing alerts: registry volunteers / shelters only
@@ -311,7 +321,8 @@ open_checks = [
     ("POST", "/api/sos/subscribe", {"region": "ala", "email": "bad", "consent": True}, None, 400),
     ("GET", "/api/sos/verify?token=nope", None, None, 303), ("GET", "/api/sos/unsubscribe?token=nope", None, None, 303),
     ("POST", "/api/telegram/webhook", {"update_id": 99}, None, 403),
-    ("POST", "/api/sos", ALERT, tok4, 201), ("POST", "/api/me/verify/telegram", None, tok4, 200),
+    ("POST", "/api/sos", {**ALERT, "description": "Кот застрял на крыше, нужна помощь"}, tok4, 202),
+    ("POST", "/api/me/verify/telegram", None, tok4, 200),
     ("POST", "/api/register", {"username": "night_vol", "password": "Str0ng-pass", "consent": True}, None, 400),
 ]
 for method, path, body, cookie, want in open_checks:

@@ -905,3 +905,19 @@ dialog.accounts-dlg { width:min(820px, calc(100vw - 16px)); }
 .acc-pager { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:12px; }
 #ban-panel textarea { width:100%; }
 #ban-panel .btn-row { margin-top:10px; }
+
+/* AI anti-spam: the status card of a new SOS alert and the ME cards */
+.mod-status { margin-top:12px; padding:10px 12px; border-radius:10px; border:1px solid var(--line); border-left-width:3px;
+  background:var(--field); font-size:14px; overflow-wrap:anywhere; }
+.mod-status p { margin:0; }
+.mod-status.checking, .mod-status.queued, .mod-status.review, .mod-status.late { border-left-color:var(--warn-line);
+  background:var(--warn-bg); color:var(--warn-fg); }
+.mod-status.done { border-left-color:var(--ok); }
+.mod-status.rejected { border-left-color:var(--err); background:var(--before-bg); border-color:var(--before-line); }
+.mod-status .mod-appeal { display:inline-block; margin-top:6px; font-weight:600; }
+.spam-list, .mod-list { list-style:none; margin:10px 0 0; padding:0; display:flex; flex-direction:column; gap:8px; }
+.spam-row { border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--field); }
+.spam-row.unread { border-color:var(--before-line); background:var(--before-bg); border-left-width:3px; }
+.spam-snippet { margin:6px 0 0; padding:6px 10px; border-left:3px solid var(--line); color:var(--muted); font-size:13px;
+  white-space:pre-line; overflow-wrap:anywhere; max-height:12em; overflow:auto; }
+.spam-filter { flex:1; }

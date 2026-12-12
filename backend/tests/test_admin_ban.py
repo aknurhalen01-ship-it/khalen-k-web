@@ -208,8 +208,8 @@ st, data, tok = login("bob", "Wrong-pass-000")
 check("sign-in: a wrong password -> the usual 401 bad_credentials (a ban is not revealed)",
       st == 401 and data["detail"] == MESSAGES["bad_credentials"]["ru"] and tok is None, (st, data))
 date = app._ban_date(r["banned_at"])
-for lang, word in (("ru", "Аккаунт заблокирован администратором"), ("kk", "Аккаунтты әкімші бұғаттады"),
-                   ("en", "This account was blocked by the administrator")):
+for lang, word in (("ru", "khalen заблокировал ваш аккаунт. Причина"), ("kk", "khalen сіздің аккаунтыңызды бұғаттады. Себебі"),
+                   ("en", "khalen blocked your account. Reason")):
     st, data, tok = login("bob", PW, lang)
     check(f"sign-in ({lang}): the right password -> 403 account_banned with the reason and the date, no cookie",
           st == 403 and data.get("code") == "account_banned" and word in data["detail"]
@@ -282,8 +282,9 @@ check("ban_email: exactly one letter to the address that asked", len(ban_mails) 
 check("ban_email: plain text only — no HTML, no List-Unsubscribe", "html" not in m and "headers" not in m, list(m))
 check("ban_email: the anonymised reason and the appeal link in RU / KZ / EN, no reset link",
       "Спам в ленте" in body and "[EMAIL_СКРЫТО]" in body and "900101300123" not in body
-      and body.count("https://t.me/khalen_k") == 3 and "в связи с:" in body and "себеппен бұғаттады" in body
-      and "blocked by the administrator for:" in body and "#reset=" not in body, body)
+      and body.count("https://t.me/khalen_k") == 3 and "khalen заблокировал ваш аккаунт на khalen-k.com." in body
+      and "khalen сіздің khalen-k.com аккаунтыңызды бұғаттады." in body and "администратор" not in body
+      and "khalen blocked your account on khalen-k.com." in body and "#reset=" not in body, body)
 check("ban_email: the no-reply footer", mailer._noreply() in body)
 check("ban_email: the address is not stored anywhere in the DB",
       all(b"bob@example.com" not in open(f, "rb").read()
@@ -296,8 +297,8 @@ call("POST", "/api/password/reset/email", {"email": "bob@example.com"})
 check("ban_email: at most one notice per account per 15 minutes", MAILS == [], MAILS)
 tg = make_user("tina", PW, "telegram", "424242")
 ban(tg, "Оскорбления <в чате>", ADM)
-for lang, word in (("ru", "заблокирован администратором в связи с"), ("kk", "әкімші мына себеппен бұғаттады"),
-                   ("en", "blocked by the administrator for")):
+for lang, word in (("ru", "khalen заблокировал ваш аккаунт"), ("kk", "khalen сіздің аккаунтыңызды бұғаттады"),
+                   ("en", "khalen blocked your account")):
     text = bot(424242, "/reset", lang)
     check(f"recovery: the bot /reset ({lang}) sends the reason and the appeal contact, no link",
           word in text and "Оскорбления &lt;в чате&gt;" in text and "https://t.me/khalen_k" in text

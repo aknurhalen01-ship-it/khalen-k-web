@@ -905,6 +905,10 @@ async function loadAdmin() {
     $('#acc-sum-all').textContent = fmtNum(st.users_total);
     $('#acc-sum-active').textContent = fmtNum(st.users_total - (st.users_banned || 0));
     $('#acc-sum-banned').textContent = fmtNum(st.users_banned || 0);
+    badge($('#spam-badge'), st.spam_alerts_unread || 0);
+    badge($('#mod-badge'), st.moderation_pending || 0);
+    loadSpamAlerts();
+    loadModQueue();
     table($('#admin-victories'), ['ID', t('me.col.title'), t('me.col.author'), t('me.col.date'), ''],
       v.data.map((x) => h('tr', null, h('td', null, x.id),
         h('td', null, x.title || '—', x.is_demo ? h('span', { class: 'tag demo' }, t('feed.demo')) : null),
@@ -928,6 +932,98 @@ async function deleteVictory(x) {
   loadAdmin();
 }
 $('#admin-refresh').addEventListener('click', loadAdmin);
+
+/* ---- AI anti-spam in «ME»: the alert log (25 per page) and the premoderation queue */
+function badge(el, n) {
+  el.hidden = !n;
+  el.textContent = n ? fmtNum(n) : '';
+}
+const spam = { page: 1, pages: 1, unread: 0 };
+const SPAM_SOURCE = { ai: 'spam.srcAi', heuristic: 'spam.srcHeur', recheck: 'spam.srcRecheck' };
+function spamRow(x) {
+  const who = x.user_id
+    ? h('button', { class: 'link-btn', type: 'button', onclick: () => accOpenSearch(x.user_id) },
+      `#${x.user_id} · ${x.username || '—'}`)
+    : h('span', { class: 'muted' }, t('spam.deleted'));
+  return h('li', { class: 'spam-row' + (x.is_read ? '' : ' unread') },
+    h('div', { class: 'acc-main' },
+      h('span', { class: 'tag live' }, t(x.module === 'sos' ? 'spam.modSos' : 'spam.modVict')),
+      who,
+      x.is_banned ? h('span', { class: 'acc-status banned' }, t('me.accStatusBanned')) : null,
+      h('span', { class: 'acc-status' }, t('mod.cat.' + x.category))),
+    h('div', { class: 'acc-meta muted small' }, `${fmtDateTime(x.created_at)} · ${t(SPAM_SOURCE[x.source] || 'spam.srcAi')}`),
+    x.reason ? h('p', { class: 'acc-reason' }, t('spam.reason', { r: x.reason })) : null,
+    x.snippet ? h('blockquote', { class: 'spam-snippet' }, x.snippet) : null,
+    x.is_read ? null : h('div', { class: 'acc-actions' },
+      h('button', { class: 'btn small ghost', type: 'button', onclick: () => spamRead([x.id]) }, t('spam.markRead'))));
+}
+async function loadSpamAlerts() {
+  if (!(user && user.is_admin)) return;
+  const r = await api(`admin/spam-alerts?page=${spam.page}&unread=${spam.unread}`).catch(() => null);
+  if (!r || !r.ok) { $('#spam-msg').textContent = r ? apiError(r) : t('err.network'); return; }
+  const d = r.data;
+  spam.page = d.page;
+  spam.pages = d.pages;
+  $('#spam-msg').textContent = '';
+  $('#spam-list').replaceChildren(...d.items.map(spamRow));
+  $('#spam-empty').hidden = d.items.length > 0;
+  badge($('#spam-badge'), d.unread);
+  $('#spam-page').textContent = t('me.accPage', { p: d.page, n: d.pages });
+  $('#spam-prev').disabled = d.page <= 1;
+  $('#spam-next').disabled = d.page >= d.pages;
+}
+async function spamRead(ids) {
+  const r = await postJson('admin/spam-alerts/read', { ids }).catch(() => null);
+  if (!r || !r.ok) { $('#spam-msg').textContent = r ? apiError(r) : t('err.network'); return; }
+  loadSpamAlerts();
+}
+$$('#spam-admin .spam-filter button').forEach((b) => b.addEventListener('click', () => {
+  spam.unread = Number(b.dataset.unread);
+  spam.page = 1;
+  $$('#spam-admin .spam-filter button').forEach((x) => x.classList.toggle('active', x === b));
+  loadSpamAlerts();
+}));
+$('#spam-read-all').addEventListener('click', () => spamRead(null));
+$('#spam-prev').addEventListener('click', () => { if (spam.page > 1) { spam.page -= 1; loadSpamAlerts(); } });
+$('#spam-next').addEventListener('click', () => { if (spam.page < spam.pages) { spam.page += 1; loadSpamAlerts(); } });
+
+function modRow(module, x) {
+  const text = module === 'sos'
+    ? `${x.landmark} — ${x.description}`
+    : `${x.title}\n${t('feed.before')}: ${x.before}\n${t('feed.after')}: ${x.after}`;
+  const state = module === 'sos'
+    ? t(x.moderation === 'hidden' ? 'modq.hidden' : (x.checking ? 'modq.checking' : 'modq.pending'))
+    : t('modq.pending');
+  return h('li', { class: 'spam-row' + (x.moderation === 'hidden' ? ' unread' : '') },
+    h('div', { class: 'acc-main' },
+      h('span', { class: 'tag live' }, t(module === 'sos' ? 'spam.modSos' : 'spam.modVict')),
+      h('span', { class: 'acc-id' }, '#' + x.id),
+      x.user_id ? h('button', { class: 'link-btn', type: 'button', onclick: () => accOpenSearch(x.user_id) },
+        `#${x.user_id} · ${x.username || '—'}`) : null,
+      h('span', { class: 'acc-status' }, state)),
+    h('div', { class: 'acc-meta muted small' }, fmtDateTime(x.created_at)),
+    h('blockquote', { class: 'spam-snippet' }, text),
+    h('div', { class: 'acc-actions btn-row' },
+      h('button', { class: 'btn small primary', type: 'button', onclick: () => modDecide(module, x.id, 'approve') }, t('modq.approve')),
+      h('button', { class: 'btn small danger-inline', type: 'button', onclick: () => modDecide(module, x.id, 'reject') }, t('modq.reject'))));
+}
+async function loadModQueue() {
+  if (!(user && user.is_admin)) return;
+  const r = await api('admin/moderation').catch(() => null);
+  if (!r || !r.ok) { $('#mod-msg').textContent = r ? apiError(r) : t('err.network'); return; }
+  const rows = [...r.data.sos.map((x) => modRow('sos', x)), ...r.data.victories.map((x) => modRow('victories', x))];
+  $('#mod-msg').textContent = '';
+  $('#mod-list').replaceChildren(...rows);
+  $('#mod-empty').hidden = rows.length > 0;
+  badge($('#mod-badge'), rows.length);
+}
+async function modDecide(module, id, decision) {
+  if (decision === 'reject' && !confirm(t(module === 'sos' ? 'modq.rejectSos' : 'modq.rejectVict', { id }))) return;
+  const r = await postJson(`admin/moderation/${module}/${id}/${decision}`, {}).catch(() => null);
+  if (!r || !r.ok) { $('#mod-msg').textContent = r ? apiError(r) : t('err.network'); return; }
+  toast(t(decision === 'approve' ? 'modq.approved' : 'modq.rejected', { id }));
+  loadModQueue();
+}
 
 /* ---- «Manage accounts» window: ONE server page at a time (≤ 25 rows), search by nickname / ID, a status filter,
    blocking with a reason (anonymised on the server) and unblocking. Nothing is rendered on the «ME» page itself. */
@@ -997,6 +1093,18 @@ $('#acc-open').addEventListener('click', () => {
   if (!dlg.open) dlg.showModal();
   accLoad();
 });
+function accOpenSearch(id) {          // from an anti-spam alert: the account in the «Manage accounts» window
+  acc.q = String(id);
+  acc.page = 1;
+  acc.status = 'all';
+  $('#acc-q').value = acc.q;
+  $$('#accounts-dlg .acc-filter button').forEach((x) => x.classList.toggle('active', x.dataset.status === 'all'));
+  accShowBrowse();
+  $('#acc-msg').textContent = '';
+  const dlg = $('#accounts-dlg');
+  if (!dlg.open) dlg.showModal();
+  accLoad();
+}
 $('#acc-q').addEventListener('input', (e) => {
   clearTimeout(accSearchTimer);
   accSearchTimer = setTimeout(() => { acc.q = e.target.value.trim(); acc.page = 1; accLoad(); }, 300);
@@ -2372,12 +2480,13 @@ $('#share-form').addEventListener('submit', async (e) => {
   $('#share-submit').disabled = true;
   try {
     const r = await postJson('victories', { title, before, after, tags, consent: true });
+    // 422 content_rejected: the text stays in the form — the author can fix it or appeal
     if (!r.ok) { msg.textContent = r.status === 401 ? t('err.session') : apiError(r); return; }
     e.target.reset();
     $$('#s-tags .chip.on').forEach((b) => { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); });
     banner.hidden = true;
     msg.className = 'msg ok';
-    msg.textContent = t('share.done');
+    msg.textContent = r.status === 202 ? t('share.pending') : t('share.done');
     feedFilter = null;
     await loadFeed();
   } catch (_) {
@@ -2872,13 +2981,15 @@ $('#sos-form').addEventListener('submit', async (e) => {
   $('#sos-submit').disabled = true;
   try {
     const r = await postJson('sos', body);
+    // 422 content_rejected: the text stays in the form — the author can fix it or appeal
     if (!r.ok) { msg.textContent = r.status === 401 ? t('err.session') : apiError(r); return; }
     e.target.reset();
     sosPick.reset();
-    msg.className = 'msg ok';
-    msg.textContent = t('sos.posted');
     sosScope = 'region';
     sosView = 'active';
+    if (r.status === 202 && r.data && r.data.id) { sosModStart(r.data); return; }
+    msg.className = 'msg ok';
+    msg.textContent = t('sos.posted');
     loadSosFeed();
   } catch (_) {
     msg.textContent = t('err.network');
@@ -2886,6 +2997,53 @@ $('#sos-form').addEventListener('submit', async (e) => {
     $('#sos-submit').disabled = !$('#sos-consent').checked;
   }
 });
+/* The AI check of a new alert runs on the server (up to 5 minutes, the shared Gemini queue included). The page shows
+   where it is: «checking» / «in the queue» -> published or rejected; it asks every 4.5 s while the tab is visible. */
+const SOS_MOD_POLL = 4500, SOS_MOD_MAX = 330000;
+const sosMod = { id: 0, started: 0, timer: null };
+function sosModShow(state, data) {
+  const box = $('#sos-mod-status');
+  box.hidden = false;
+  box.className = 'mod-status ' + state;
+  $('#sos-mod-appeal').hidden = state !== 'rejected';
+  const text = {
+    checking: t('mod.sosChecking'), queued: t('mod.sosQueued'), done: t('mod.sosDone'),
+    review: t('mod.sosReview'), rejected: (data && data.detail) || t('mod.sosRejected'), late: t('mod.sosLate'),
+  }[state];
+  $('#sos-mod-text').textContent = text;
+}
+function sosModStop() {
+  clearTimeout(sosMod.timer);
+  sosMod.timer = null;
+}
+async function sosModPoll() {
+  sosMod.timer = null;
+  if (!sosMod.id) return;
+  if (Date.now() - sosMod.started > SOS_MOD_MAX) { sosModShow('late'); return; }
+  if (document.hidden) { sosMod.timer = setTimeout(sosModPoll, SOS_MOD_POLL); return; }
+  const r = await api('sos/status/' + sosMod.id).catch(() => null);
+  if (r && r.ok) {
+    const d = r.data;
+    if (d.status === 'ok' || d.status === 'unchecked') { sosModShow('done'); sosMod.id = 0; loadSosFeed(); return; }
+    if (d.status === 'hidden') { sosModShow('rejected', d); sosMod.id = 0; return; }
+    if (d.review) { sosModShow('review'); sosMod.id = 0; return; }
+    sosModShow(d.queued ? 'queued' : 'checking');
+  }
+  sosMod.timer = setTimeout(sosModPoll, SOS_MOD_POLL);
+}
+function sosModStart(d) {
+  sosModStop();
+  sosMod.id = d.id;
+  sosMod.started = Date.now();
+  $('#sos-msg').textContent = '';
+  sosModShow(d.queued ? 'queued' : 'checking');
+  sosMod.timer = setTimeout(sosModPoll, 1500);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && sosMod.id && sosMod.timer) { sosModStop(); sosModPoll(); }
+});
+$('#sos-form').addEventListener('input', () => { if (!sosMod.id) $('#sos-mod-status').hidden = true; });
+
 $('#sos-sub-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (sosBlocked()) { toast(t('sos.paused')); applyModules(); return; }
@@ -3665,7 +3823,7 @@ function syncAppBridge() {
   }
   if (appEvents) return;
   appEvents = new EventSource('/api/admin/events');
-  for (const type of ['support_message', 'new_user', 'ai_run', 'test']) {
+  for (const type of ['support_message', 'new_user', 'ai_run', 'test', 'spam_alert']) {
     appEvents.addEventListener(type, (ev) => { try { bridge.adminEvent(type, Number(ev.lastEventId) || 0); } catch (e) { /* ignore */ } });
   }
 }

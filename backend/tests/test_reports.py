@@ -125,12 +125,27 @@ t_admin = app._issue_token(app.Response(), admin_id)
 base = {"region": "ast", "category": "injured", "landmark": "Остановка у ТЦ", "description": "Собака хромает, нужна помощь",
         "contact_info": "+7 701 111 22 33", "consent": True}
 src = jpeg_with_gps()
+
+# AI anti-spam (v78): this suite does not test the moderation — every check answers «ok»
+import gemini as _gm  # noqa: E402
+
+
+async def _mod_ok(*_a, **_k):
+    return {"verdict": "ok", "category": "none", "confidence": 0.99, "reason": "ok", "model": "mock"}
+
+
+_gm.moderate = _mod_ok
 good_text = "Отвезли в клинику, лапу перевязали"
 
 
+_n_alert = [0]
+
+
 def new_alert(tok, with_photo=True):
-    s, d, _ = call("POST", "/api/sos", {**base, "photos": [data_url(jpeg_with_gps(color=(200, 50, 50)))] if with_photo else []}, tok)
-    assert s == 201, (s, d)
+    _n_alert[0] += 1                     # a different text each time: the same text twice is flood
+    s, d, _ = call("POST", "/api/sos", {**base, "description": "Собака хромает, нужна помощь, " + "абвгдежзиклмнопрстуфхцчшщэюя"[_n_alert[0] % 28] * 3,
+                                        "photos": [data_url(jpeg_with_gps(color=(200, 50, 50)))] if with_photo else []}, tok)
+    assert s in (201, 202), (s, d)       # 201 the administrator, 202 anyone else (AI check in the background)
     return d["id"]
 
 
@@ -215,7 +230,8 @@ with app.db() as c:
     check("…and that alert stays active", c.execute("SELECT status FROM sos_alerts WHERE id = ?", (extra,)).fetchone()[0] == "active")
 
 # ---------------------------------------------------------------- no time limit: nothing older than 7 days is deleted
-s, d, _ = call("POST", "/api/sos", {**base, "photos": [data_url(src)]}, t_author)   # the author's 2nd alert today
+s, d, _ = call("POST", "/api/sos", {**base, "description": "Кошка под машиной, нужна помощь",
+                                    "photos": [data_url(src)]}, t_author)   # the author's 2nd alert today
 active_old = d["id"]
 legacy = new_alert(t_admin)                                  # a «resolved» row from before photo reports existed
 OLD = "2000-01-01T00:00:00+00:00"

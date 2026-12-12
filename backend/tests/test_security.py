@@ -198,6 +198,16 @@ check("…the 48 h / 7-day TTL fragment is a fixed string, values only as ? para
       "{" not in exp_where and exp_where.count("?") == len(exp_args) == 2
       and "def _expired_pending_sql(now: dt.datetime)" in src, (exp_where, exp_args))
 
+# AI anti-spam (v78): this suite does not test the moderation — every check answers «ok»
+import gemini as _gm  # noqa: E402
+
+
+async def _mod_ok(*_a, **_k):
+    return {"verdict": "ok", "category": "none", "confidence": 0.99, "reason": "ok", "model": "mock"}
+
+
+_gm.moderate = _mod_ok
+
 # ---------------------------------------------------------------- 4. stored / reflected XSS
 XSS = '<img src=x onerror="alert(1)"><script>alert(document.cookie)</script>'
 s, d, *_ = call("POST", "/api/victories", {"title": "Тест XSS заголовка", "before": "Было " + XSS, "after": "Стало " + XSS,
@@ -283,7 +293,7 @@ check("(flow) contact confirmed", s == 200 and d["contact_verified"], (s, d))
 s, d, *_ = logged(call, "POST", "/api/sos", {"region": "ast", "category": "lost", "landmark": "У парка возле школы",
                                             "description": f"Потерялся пёс. Хозяин Иванов Иван Иванович, ИИН {IIN}, тел. {PHONE}.",
                                             "contact_info": "+7 777 000 11 22", "consent": True}, cookie=tok, headers=H)
-check("(flow) SOS alert created", s == 201, (s, d))
+check("(flow) SOS alert created (202: the AI check in the background)", s == 202, (s, d))
 # v2.6+: no demo mode — a mocked Gemini answer that even echoes the personal data back (the server must scrub it)
 import gemini  # noqa: E402
 _AI = {"status": "in_scope", "area": "none", "subject": "Ремонт",

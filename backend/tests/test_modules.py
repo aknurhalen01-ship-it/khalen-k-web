@@ -192,6 +192,16 @@ s, d = call("POST", "/api/lawyer/analyze", body, tA)
 check("the administrator generates SMAS claims", s == 200 and d.get("target_type") == "smas", (s, d))
 
 # ---------------------------------------------------------------- 2. SOS: create / report / subscribe refused
+# AI anti-spam (v78): this suite does not test the moderation — every check answers «ok»
+import gemini as _gm  # noqa: E402
+
+
+async def _mod_ok(*_a, **_k):
+    return {"verdict": "ok", "category": "none", "confidence": 0.99, "reason": "ok", "model": "mock"}
+
+
+_gm.moderate = _mod_ok
+
 alert = {"region": "ala", "category": "injured", "landmark": "Парк у входа", "description": "Раненая собака, хромает у входа.",
          "contact_info": "+7 701 000 00 00", "consent": True}
 s, d = call("POST", "/api/sos", alert, tU)
@@ -282,7 +292,7 @@ s, d = call("POST", "/api/admin/sos-mode", {"disabled": False}, tA)
 check("ME sos-mode: the administrator switches SOS on", s == 200 and d == {"sos_disabled": False}
       and call("GET", "/api/status")[1]["sos_disabled"] is False, (s, d))
 s, d = call("POST", "/api/sos", {**alert, "region": "ast"}, tU)
-check("…then the user posts an alert (201)", s == 201, (s, d))
+check("…then the user posts an alert (202: the AI check in the background)", s == 202, (s, d))
 s, d = call("POST", "/api/admin/sos-mode", {"disabled": True}, tA)
 check("…and back under revision", d == {"sos_disabled": True} and call("POST", "/api/sos", alert, tU)[0] == 403, d)
 
@@ -397,6 +407,14 @@ check("Terms §3 / §4 / §6 and Privacy §3 (KZ / RU / EN): blocking an account
       and "the log of blocks and unblocks" in html and html.count("t.me/khalen_k") >= 9
       and "используется однократно в оперативной памяти, чтобы отправить на него уведомление о блокировке" in html
       and "жедел жадта бір рет қана" in html and "is used once, in memory only, to send it a notice of the block" in html)
+check("Privacy §3 / §8 / §9 and Terms §4 (KZ / RU / EN): AI anti-spam of SOS and the Victory feed, human review",
+      "обезличенные тексты SOS-объявлений" in html and "SOS-хабарландырулардың" in html
+      and "anonymised texts of SOS alerts" in html
+      and "Законом РК № 230-VIII" in html and "№ 230-VIII Заңына сәйкес" in html
+      and "Under Law of the RK No. 230-VIII" in html
+      and "автоматическим решением ИИ" in html and "ЖИ-дің автоматты шешімімен" in html and "automated AI decision" in html
+      and "записи хранятся 90 дней" in html and "жазбалар 90 күн сақталады" in html and "entries are kept for 90 days" in html
+      and "отклонённые истории удаляются через 30 дней" in html and "rejected stories are deleted after 30 days" in html)
 check("Terms §3 / Privacy §3 (KZ / RU / EN): password recovery by a one-time 15-minute link, no 6-digit code any more",
       "одноразовый 6-значный код, действующий 15 минут" not in html and "разового 6-значного кода" not in html
       and "6 санды код жібереді" not in html

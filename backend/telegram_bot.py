@@ -87,11 +87,11 @@ RESET_NONE = {
     "en": "⚠️ This Telegram is not confirmed for any Khalen K account that signs in with a password — recovery is not possible.",
 }
 RESET_BANNED = {
-    "kk": "⛔ Бұл чатқа байланыстырылған Khalen K аккаунтын әкімші мына себеппен бұғаттады: {reason}\n"
+    "kk": "⛔ khalen сіздің аккаунтыңызды бұғаттады (Khalen K, осы чатқа байланыстырылған). Себебі: {reason}\n"
           "Құпиясөзді қалпына келтіру қолжетімсіз. Бұғаттауға шағымдану: https://t.me/khalen_k",
-    "ru": "⛔ Аккаунт Khalen K, привязанный к этому чату, заблокирован администратором в связи с: {reason}\n"
+    "ru": "⛔ khalen заблокировал ваш аккаунт (Khalen K, привязан к этому чату). Причина: {reason}\n"
           "Восстановление пароля недоступно. Обжаловать блокировку: https://t.me/khalen_k",
-    "en": "⛔ The Khalen K account linked to this chat was blocked by the administrator for: {reason}\n"
+    "en": "⛔ khalen blocked your account (Khalen K, linked to this chat). Reason: {reason}\n"
           "Password recovery is not available. To appeal the block: https://t.me/khalen_k",
 }
 RESET_OLD = {

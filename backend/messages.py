@@ -232,9 +232,9 @@ MESSAGES = {
         "en": "This Telegram is already linked to another account",
     },
     "account_banned": {
-        "kk": "Аккаунтты әкімші бұғаттады. Себебі: {reason}. Күні: {date}. Шағымдану: t.me/khalen_k",
-        "ru": "Аккаунт заблокирован администратором. Причина: {reason}. Дата: {date}. Обжалование: t.me/khalen_k",
-        "en": "This account was blocked by the administrator. Reason: {reason}. Date: {date}. Appeal: t.me/khalen_k",
+        "kk": "khalen сіздің аккаунтыңызды бұғаттады. Себебі: {reason}. Күні: {date}. Шағымдану: t.me/khalen_k",
+        "ru": "khalen заблокировал ваш аккаунт. Причина: {reason}. Дата: {date}. Обжалование: t.me/khalen_k",
+        "en": "khalen blocked your account. Reason: {reason}. Date: {date}. Appeal: t.me/khalen_k",
     },
     "ban_protected": {
         "kk": "Әкімшінің есептік жазбасын бұғаттауға болмайды.",
@@ -255,6 +255,29 @@ MESSAGES = {
         "kk": "Сүзгі мәні жарамсыз.",
         "ru": "Недопустимое значение фильтра.",
         "en": "Invalid filter value.",
+    },
+    "content_rejected_sos": {
+        "kk": "Хабарландыру жарияланбады: автоматты тексеру оны спам немесе жануарларға көмекке қатысы жоқ мәтін деп таныды. "
+              "Бұл шешімді ЖИ автоматты түрде қабылдады — адамның қайта қарауын t.me/khalen_k арқылы сұрай аласыз.",
+        "ru": "Объявление не опубликовано: автоматическая проверка распознала его как спам или текст, не относящийся к "
+              "помощи животным. Решение принято ИИ автоматически — пересмотр человеком можно запросить в t.me/khalen_k.",
+        "en": "The alert was not published: the automatic check found it to be spam or not about helping an animal. "
+              "This decision was made automatically by AI — you can ask for a human review at t.me/khalen_k.",
+    },
+    "content_rejected_victories": {
+        "kk": "Оқиға жарияланбады: автоматты тексеру оны спам немесе ӘРПК бойынша өтінішке, шағымға не сотқа қатысы жоқ "
+              "мәтін деп таныды. Бұл шешімді ЖИ автоматты түрде қабылдады — адамның қайта қарауын t.me/khalen_k арқылы сұрай аласыз.",
+        "ru": "История не опубликована: автоматическая проверка распознала её как спам или текст, не относящийся к "
+              "обращению, жалобе или суду по АППК. Решение принято ИИ автоматически — пересмотр человеком можно "
+              "запросить в t.me/khalen_k.",
+        "en": "The story was not published: the automatic check found it to be spam or not about an appeal, complaint or "
+              "court case under the APPC. This decision was made automatically by AI — you can ask for a human review at "
+              "t.me/khalen_k.",
+    },
+    "content_pending": {
+        "kk": "Жарияланым тексеруге жіберілді және одан кейін пайда болады.",
+        "ru": "Публикация отправлена на проверку и появится после неё.",
+        "en": "Your post was sent for review and will appear after it.",
     },
     "reset_not_found": {
         "kk": "Мұндай расталған e-mail-ы бар аккаунт табылмады. Мекенжайды тексеріңіз немесе Google арқылы кіріп көріңіз.",

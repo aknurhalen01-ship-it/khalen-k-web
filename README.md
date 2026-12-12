@@ -64,6 +64,7 @@ $s=(Invoke-RestMethod https://khalen-k.com/api/status).attestation; $c=$s.commit
 - **Блокировка аккаунтов без удаления данных:** администратор в окне «Управление аккаунтами» (серверная пагинация,
   поиск, фильтр) блокирует аккаунт с причиной — она очищается от ИИН, телефонов, e-mail и ФИО; все сеансы завершаются
   сразу, вход и восстановление пароля закрыты (при попытке сброса — уведомление с причиной на e-mail или в Telegram), журнал `admin_actions` без IP. Учётная запись администратора защищена.
+- **ИИ-антиспам «SOS: Хвостатые» и «Ленты побед»:** перед публикацией локальные эвристики (бессмыслица, ссылки и реклама, повтор своего текста) и быстрая проверка Gemini обезличенного текста (общий пул ключей, WARP и очередь анализатора). «Лента» — 12 с, иначе премодерация; SOS сохраняется сразу (202), проверка до 5 минут в фоне, страница показывает статус и очередь. Спам (уверенность ≥ 0,85) — отклонение и тревога в «ME» без IP и контактов; пересмотр человеком — t.me/khalen_k.
 - **Поддержка без слежки:** в разделе «Поддержать» нет виджетов, скриптов, `iframe` и трекеров DonationAlerts —
   только внешняя ссылка с `target="_blank" rel="noopener noreferrer"`. До осознанного клика сторонний сервис не
   получает ни IP-адрес посетителя, ни адрес страницы.
@@ -178,6 +179,7 @@ Maintenance mode is the `sleep_mode` flag (currently off).
   administrator blocks an account with a reason — cleared of IINs, phone numbers, e-mails and names; every session ends
   at once, sign-in and password recovery are closed (a recovery attempt gets a notice with the reason by e-mail or Telegram), an `admin_actions` log without IPs. The administrator account is
   protected.
+- **AI anti-spam for «SOS: Paws» and the «Victory feed»:** before publication, local heuristics (gibberish, links and ads, the author's own repeated text) and a quick Gemini check of the anonymised text (the analyzer's key pool, WARP and queue). The feed: 12 s, else premoderation; SOS is saved at once (202), the check runs up to 5 minutes in the background, the page shows the status and the queue. Spam (confidence ≥ 0.85) is rejected with an alert in «ME» without IP or contacts; human review via t.me/khalen_k.
 - **Support without tracking:** the «Support» section has no DonationAlerts widgets, scripts, `iframe`s or trackers —
   only an external link with `target="_blank" rel="noopener noreferrer"`. Until a deliberate click the third-party
   service receives neither the visitor's IP address nor the page address.

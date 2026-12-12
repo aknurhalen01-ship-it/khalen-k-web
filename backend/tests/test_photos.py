@@ -125,13 +125,25 @@ base = {"region": "ala", "category": "lost", "landmark": "Парк, у вход�
         "contact_info": "@cat_owner", "consent": True}
 
 src = jpeg_with_gps()
+
+# AI anti-spam (v78): this suite does not test the moderation — every check answers «ok»
+import gemini as _gm  # noqa: E402
+
+
+async def _mod_ok(*_a, **_k):
+    return {"verdict": "ok", "category": "none", "confidence": 0.99, "reason": "ok", "model": "mock"}
+
+
+_gm.moderate = _mod_ok
 check("fixture really carries GPS + device EXIF", b"SecretPhoneMaker" in src and Image.open(io.BytesIO(src)).getexif().get_ifd(0x8825))
 
 # ---------------------------------------------------------------- upload + EXIF/GPS wipe
 SENT.clear()
 s, d, _ = call("POST", "/api/sos", {**base, "photos": [data_url(src), data_url(png_rgba(), "image/png")]}, tok)
-check("alert with 2 photos -> 201", s == 201 and len(d["photos"]) == 2, (s, d))
+check("alert with 2 photos -> 202 (checked in the background)", s == 202, (s, d))
 alert_id = d["id"]
+s, d, _ = call("GET", f"/api/sos/alert/{alert_id}", None, tok)
+check("…published with both photos", s == 200 and len(d["photos"]) == 2, (s, d))
 files = sorted(os.listdir(PHOTO_DIR))
 check("files saved as {alert_id}_{idx}.jpg", files == [f"{alert_id}_1.jpg", f"{alert_id}_2.jpg"], files)
 p1 = os.path.join(PHOTO_DIR, f"{alert_id}_1.jpg")
@@ -196,8 +208,8 @@ check("…only the alert's photos are read from disk (no report photos, nothing 
       app._alert_attachments('["../../etc/passwd", "999_1.jpg"]') == [], "")
 
 s, d, _ = call("POST", "/api/sos", {**base, "photos": [data_url(webp(), "image/webp")]}, tok2)
-check("WebP accepted", s == 201 and len(d["photos"]) == 1, (s, d))
 webp_alert = d["id"]
+check("WebP accepted", s == 202 and len(call("GET", f"/api/sos/alert/{webp_alert}", None, tok2)[1]["photos"]) == 1, (s, d))
 
 # ---------------------------------------------------------------- invalid uploads are refused, nothing is stored
 before = sorted(os.listdir(PHOTO_DIR))

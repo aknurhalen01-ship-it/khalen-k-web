@@ -249,6 +249,16 @@ with app.db() as c:
               "('ast','email','astana@example.org','self',1,'u-ast',?), "
               "('ala','email','shelter@example.org','admin',1,'u-shelter',?)", (app._now_iso(),) * 3)
 t_author, t_other, t_admin = token_for(author), token_for(other), token_for(admin_id)
+
+# AI anti-spam (v78): this suite does not test the moderation — every check answers «ok»
+import gemini as _gm  # noqa: E402
+
+
+async def _mod_ok(*_a, **_k):
+    return {"verdict": "ok", "category": "none", "confidence": 0.99, "reason": "ok", "model": "mock"}
+
+
+_gm.moderate = _mod_ok
 alert = {"region": "ala", "category": "injured", "landmark": "Парк 28 панфиловцев, у входа",
          "description": "Раненая собака, хромает. Сообщила Ахметова Айгерим Серікқызы.", "contact_info": "+7 701 000 00 00",
          "consent": True}
@@ -262,8 +272,10 @@ SENT.clear()
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     s, d, _ = call("POST", "/api/sos", alert, t_author)
-check("author posts an alert -> 201", s == 201 and d["status"] == "active", (s, d))
+check("author posts an alert -> 202, the AI check runs in the background", s == 202 and d["status"] == "pending", (s, d))
 first_id = d["id"]
+s, d, _ = call("GET", f"/api/sos/alert/{first_id}", None, t_author)
+check("…and the alert is published (moderation ok)", s == 200 and d["status"] == "active" and d["moderation"] == "ok", (s, d))
 check("names in the description are removed by the server shredder",
       "Ахметова" not in d["description"] and "[ФИО_СКРЫТО]" in d["description"], d.get("description"))
 to = sorted(x["json"]["to"][0] for x in SENT)
@@ -273,8 +285,9 @@ check("broadcast e-mail carries the volunteer's own unsubscribe link",
 check("broadcast log: counts only", "sos-broadcast: email=2" in out.getvalue()
       and "example.org" not in out.getvalue() and "Раненая" not in out.getvalue(), out.getvalue())
 check("daily limit is 5 SOS alerts per account", app.SOS_PER_DAY == 5, app.SOS_PER_DAY)
-codes = [call("POST", "/api/sos", {**alert, "region": "ast"}, t_author)[0] for _ in range(4)]   # alerts 2–5
-check("alerts 2–5 within 24 h are allowed (5 per day)", codes == [201] * 4, codes)
+codes = [call("POST", "/api/sos", {**alert, "region": "ast", "description": ["Рыжий кот на дереве, не может спуститься", "Щенок в канаве у дороги, скулит", "Голубь с перебитым крылом во дворе", "Ёжик застрял в заборе у школы"][i]},
+              t_author)[0] for i in range(4)]   # alerts 2–5 (different texts: the same text twice is flood)
+check("alerts 2–5 within 24 h are allowed (5 per day)", codes == [202] * 4, codes)
 s, d, _ = call("POST", "/api/sos", alert, t_author)
 check("6th alert within 24 h -> 429 with «no more than 5» (kk / ru / en)", s == 429 and d["detail"] == app.tr("sos_limit", n=5)
       and "5" in d["detail"], (s, d))
@@ -322,7 +335,8 @@ mailer.RESEND_API_KEY = ""
 SENT.clear()
 other2 = user("other2")
 s, d, _ = call("POST", "/api/sos", {**alert, "region": "ala"}, token_for(other2))
-check("no Resend key: alert published without errors", s == 201 and not SENT, (s, d))
+check("no Resend key: alert published without errors", s == 202 and not SENT
+      and call("GET", f"/api/sos/alert/{d['id']}", None, token_for(other2))[1]["status"] == "active", (s, d))
 mailer.RESEND_API_KEY = key
 
 # unsubscribe (GET link and RFC 8058 one-click POST) — works even in sleep mode

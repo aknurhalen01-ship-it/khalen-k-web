@@ -36,7 +36,7 @@ AUTHOR_SAME_AS = ["https://t.me/khalen_k"]                         # the author'
 PERSON = {"@type": "Person", "@id": f"{SITE}/#person", "name": "Khalen K", "url": SITE, "sameAs": AUTHOR_SAME_AS}
 LIST_MAX = 200
 CATEGORIES = {"injured": "Ранен / нужна помощь", "lost": "Потерялся", "found": "Найден", "adopt": "Ищет дом"}
-ARCHIVED = "status = 'resolved' AND report_text != ''"        # the same condition as the public SOS archive
+ARCHIVED = "status = 'resolved' AND report_text != '' AND moderation IN ('ok', 'unchecked')"   # the same condition as the public SOS archive
 HTML_HEADERS = {"Cache-Control": "no-cache"}
 
 
@@ -219,7 +219,7 @@ def arnur_post(item_id: int):
 def victories_index():
     if (r := _guard()) is not None:
         return r
-    rows = _rows("SELECT id, title, after_text, created_at FROM victories WHERE is_demo = 0 "
+    rows = _rows("SELECT id, title, after_text, created_at FROM victories WHERE is_demo = 0 AND moderation = 'ok' "
                  "ORDER BY created_at DESC, id DESC LIMIT ?", (LIST_MAX,))
     items = "".join(f'<li><h2><a href="/victories/{r["id"]}">{html.escape(r["title"] or "История победы")}</a></h2>'
                     f'<p><time datetime="{_day(r["created_at"])}">{_date_ru(r["created_at"])}</time> — '
@@ -237,7 +237,7 @@ def victory(item_id: int):
     if (r := _guard()) is not None:
         return r
     rows = _rows("SELECT id, title, tags, before_text, after_text, created_at FROM victories "
-                 "WHERE id = ? AND is_demo = 0", (item_id,))
+                 "WHERE id = ? AND is_demo = 0 AND moderation = 'ok'", (item_id,))
     if not rows:
         raise HTTPException(404, "not found")
     v = rows[0]
@@ -315,7 +315,7 @@ def sitemap():
                 + (f"<priority>{priority}</priority>" if priority else "") + "</url>")
 
     arnur = _rows("SELECT id, updated_at, created_at FROM arnur_posts ORDER BY id")
-    wins = _rows("SELECT id, created_at FROM victories WHERE is_demo = 0 ORDER BY id")
+    wins = _rows("SELECT id, created_at FROM victories WHERE is_demo = 0 AND moderation = 'ok' ORDER BY id")
     sos = _rows(f"SELECT id, resolved_at FROM sos_alerts WHERE {ARCHIVED} ORDER BY id")
     newest = lambda xs: max((x for x in xs if x), default="")    # noqa: E731
     parts = [url("/", "", "1.0"),

@@ -45,6 +45,7 @@ import telegram_bot  # noqa: E402
 import gemini  # noqa: E402
 from fastapi.responses import FileResponse  # noqa: E402
 from pii import scrub, scrub_basic, scrub_pii
+import moderation
 
 # ---- nicknames (the username doubles as the login for password accounts)
 NICK_RE = re.compile(r"[A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі0-9 ._\-]{3,32}")
@@ -344,7 +345,7 @@ CREATE INDEX IF NOT EXISTS idx_support_rate_user ON support_rate(user_id, create
 -- The SSE stream /api/admin/events reads it, so every uvicorn worker sees the events of the others.
 CREATE TABLE IF NOT EXISTS admin_events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_type TEXT    NOT NULL CHECK (event_type IN ('support_message', 'new_user', 'ai_run', 'test')),
+    event_type TEXT    NOT NULL CHECK (event_type IN ('support_message', 'new_user', 'ai_run', 'test', 'spam_alert')),
     created_at TEXT    NOT NULL
 );
 -- «Семейный SOS»: a private emergency channel, isolated from the public site. ONLY the signal id, a short
@@ -362,6 +363,20 @@ CREATE TABLE IF NOT EXISTS analytics_uniques (
     visitor_hash TEXT NOT NULL,     -- HMAC-SHA256(date|IP|User-Agent, ANALYTICS_SALT), the IP is never stored
     PRIMARY KEY (date, visitor_hash)
 );
+-- AI anti-spam alerts of «SOS: Paws» and the «Victory feed» (kept 90 days): the module, the account number, the
+-- source (ai / heuristic / recheck), the category, the reason and an anonymised fragment — no IP, no contact
+CREATE TABLE IF NOT EXISTS spam_alerts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    module     TEXT NOT NULL CHECK (module IN ('sos', 'victories')),
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    source     TEXT NOT NULL CHECK (source IN ('ai', 'heuristic', 'recheck')),
+    category   TEXT NOT NULL,
+    reason     TEXT,
+    snippet    TEXT,
+    is_read    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_spam_alerts_created ON spam_alerts(created_at);
 -- the administrator's account actions: the account number, the action, the anonymised reason and the time — no IP
 CREATE TABLE IF NOT EXISTS admin_actions (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -391,6 +406,8 @@ VICTORY_MIGRATIONS = {
     "title": "ALTER TABLE victories ADD COLUMN title TEXT NOT NULL DEFAULT ''",
     "tags": "ALTER TABLE victories ADD COLUMN tags TEXT NOT NULL DEFAULT ''",
     "is_demo": "ALTER TABLE victories ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0",
+    # AI anti-spam: ok (in the feed) | pending (premoderation: the AI was unavailable) | rejected (deleted after 30 days)
+    "moderation": "ALTER TABLE victories ADD COLUMN moderation TEXT NOT NULL DEFAULT 'ok'",
 }
 
 # Illustrative starter cases. They are flagged is_demo=1 and shown as "Пример" in the UI.
@@ -459,6 +476,9 @@ def db():
 
 
 SOS_MIGRATIONS = {
+    # AI anti-spam: pending (the background check is running / premoderation) | ok | unchecked (published while the
+    # AI was unavailable, re-checked later) | hidden (spam: off the feeds, the administrator decides)
+    "moderation": "ALTER TABLE sos_alerts ADD COLUMN moderation TEXT NOT NULL DEFAULT 'ok'",
     "photos_json": "ALTER TABLE sos_alerts ADD COLUMN photos_json TEXT NOT NULL DEFAULT '[]'",
     # «rescue photo report»: an alert is closed only with 1–2 photos of the result and a short text
     "report_text": "ALTER TABLE sos_alerts ADD COLUMN report_text TEXT NOT NULL DEFAULT ''",
@@ -494,14 +514,14 @@ USER_MIGRATIONS = {
 
 ADMIN_EVENTS_V2 = (
     "CREATE TABLE admin_events_v2 (id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL "
-    "CHECK (event_type IN ('support_message', 'new_user', 'ai_run', 'test')), created_at TEXT NOT NULL)")
+    "CHECK (event_type IN ('support_message', 'new_user', 'ai_run', 'test', 'spam_alert')), created_at TEXT NOT NULL)")
 
 
 def _migrate_admin_events(conn: sqlite3.Connection) -> None:
-    """v54: the «test» event type (one-click check from ME). SQLite cannot change a CHECK in place, so the
-    table (event type + time only) is rebuilt in the same transaction, rows and ids kept."""
+    """v54: the «test» event type (one-click check from ME); v78: «spam_alert» (AI anti-spam). SQLite cannot change a
+    CHECK in place, so the table (event type + time only) is rebuilt in the same transaction, rows and ids kept."""
     row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'admin_events'").fetchone()
-    if row is None or "'test'" in row["sql"]:
+    if row is None or "'spam_alert'" in row["sql"]:
         return
     conn.execute(ADMIN_EVENTS_V2)
     conn.execute("INSERT INTO admin_events_v2 (id, event_type, created_at) SELECT id, event_type, created_at FROM admin_events")
@@ -584,8 +604,10 @@ def _init_db() -> None:
 async def lifespan(_app: FastAPI):
     _init_db()
     task = asyncio.create_task(_cleanup_loop())
+    mod_task = asyncio.create_task(_moderation_loop())
     yield
     task.cancel()
+    mod_task.cancel()
 
 
 app = FastAPI(title="Khalen K", lifespan=lifespan,
@@ -852,12 +874,13 @@ def bump(conn: sqlite3.Connection, metric: str, n: int = 1, day: str | None = No
 
 
 # ---- administrator notifications (Zero-PII: the event TYPE only — no account, no text, no IP)
-ADMIN_EVENT_TYPES = ("support_message", "new_user", "ai_run", "test")
+ADMIN_EVENT_TYPES = ("support_message", "new_user", "ai_run", "test", "spam_alert")
 ADMIN_EVENT_TEXT = {
     "support_message": "💬 Khalen K: новое сообщение в чате",
     "new_user": "👤 Khalen K: новый пользователь",
     "ai_run": "⚖️ Khalen K: запуск ИИ-анализатора",
     "test": "🔔 Khalen K: тестовое уведомление",
+    "spam_alert": "🛡️ Khalen K: попытка флуда — см. «Антиспам» в ME",
 }
 ADMIN_EVENTS_KEEP = dt.timedelta(days=2)
 
@@ -2114,7 +2137,7 @@ def list_victories(limit: int = 50):
     limit = max(1, min(limit, 100))
     with db() as conn:
         rows = conn.execute("SELECT id, title, tags, before_text, after_text, created_at, is_demo "
-                            "FROM victories ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+                            "FROM victories WHERE moderation = 'ok' ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
     return [{"id": r["id"], "title": r["title"],
              "tags": [t for t in r["tags"].split(",") if t],
              "before": r["before_text"], "after": r["after_text"],
@@ -2122,8 +2145,11 @@ def list_victories(limit: int = 50):
 
 
 @app.post("/api/victories", status_code=201)
-def add_victory(item: VictoryIn, user: sqlite3.Row = Depends(active_user)):
-    if not is_admin_row(user) and victories_submit_disabled():      # closed for moderation: the administrator only
+async def add_victory(item: VictoryIn, user: sqlite3.Row = Depends(active_user)):
+    """A story for the «Victory feed». Not the administrator: local heuristics, then the AI check (12 s, no queue).
+    Spam -> 422 content_rejected (nothing stored, an alert in ME); the AI unavailable -> 202 premoderation; else 201."""
+    admin = is_admin_row(user)
+    if not admin and await run_in_threadpool(victories_submit_disabled):   # closed for moderation: the administrator only
         raise CodedError(403, "victories_submit_disabled", tr("victories_submit_disabled"))
     if item.consent is not True:
         raise HTTPException(400, tr("victory_consent"))
@@ -2131,19 +2157,222 @@ def add_victory(item: VictoryIn, user: sqlite3.Row = Depends(active_user)):
     title, n1 = scrub_pii(item.title.strip())
     before, n2 = scrub_pii(item.before.strip())
     after, n3 = scrub_pii(item.after.strip())
-    now = _utcnow()
-    with db() as conn:
-        recent = conn.execute("SELECT COUNT(*) FROM victories WHERE user_id = ? AND created_at >= ?",
-                              (user["id"], _iso(now - dt.timedelta(days=1)))).fetchone()[0]
-        if recent >= VICTORIES_PER_DAY:
+    lang = LANG.get()
+    state = "ok"
+    if not admin:
+        if await run_in_threadpool(_victories_today, user["id"]) >= VICTORIES_PER_DAY:
             raise HTTPException(429, tr("victory_limit", n=VICTORIES_PER_DAY))
-        cur = conn.execute(
-            "INSERT INTO victories (user_id, title, tags, before_text, after_text, created_at, "
-            "is_demo) VALUES (?, ?, ?, ?, ?, ?, 0)",
-            (user["id"], title, ",".join(tags), before, after, _iso(now)))
-        if not is_admin_row(user):
-            bump(conn, "victories_posted")
-    return {"id": cur.lastrowid, "pii_removed_on_server": n1 + n2 + n3}
+        body = "\n".join((title, before, after))
+        prev = await run_in_threadpool(_recent_texts, "victories", user["id"])
+        chk = moderation.check(body, prev)
+        if chk.hard:
+            await run_in_threadpool(_spam_alert, "victories", user["id"], "heuristic", chk.hard, "", body)
+            return _rejected("victories", chk.hard)
+        res = await gemini.moderate("victories", moderation.ai_text(title, before, after), lang)
+        await run_in_threadpool(_count_moderation)
+        if _is_spam(res):
+            await run_in_threadpool(_spam_alert, "victories", user["id"], "ai", res["category"], res["reason"], body)
+            return _rejected("victories", res["category"])
+        state = "ok" if res is not None else "pending"
+        print("moderation: victories", "unavailable" if res is None else res["verdict"], flush=True)
+
+    def store():
+        now = _utcnow()
+        with db() as conn:
+            recent = conn.execute("SELECT COUNT(*) FROM victories WHERE user_id = ? AND created_at >= ?",
+                                  (user["id"], _iso(now - dt.timedelta(days=1)))).fetchone()[0]
+            if recent >= VICTORIES_PER_DAY and not admin:
+                raise HTTPException(429, tr("victory_limit", n=VICTORIES_PER_DAY))
+            cur = conn.execute(
+                "INSERT INTO victories (user_id, title, tags, before_text, after_text, created_at, "
+                "is_demo, moderation) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
+                (user["id"], title, ",".join(tags), before, after, _iso(now), state))
+            if not admin and state == "ok":
+                bump(conn, "victories_posted")
+            return cur.lastrowid
+
+    vid = await run_in_threadpool(store)
+    if state == "pending":
+        return JSONResponse({"id": vid, "status": "pending", "detail": tr("content_pending"),
+                             "pii_removed_on_server": n1 + n2 + n3}, status_code=202)
+    return {"id": vid, "status": "ok", "pii_removed_on_server": n1 + n2 + n3}
+
+
+# ---------------------------------------------------------------- AI anti-spam: shared helpers
+MOD_SPAM_CONFIDENCE = 0.85                       # decision of 12.12.2026: only an obvious spam is rejected
+SPAM_ALERTS_KEEP = dt.timedelta(days=90)
+REJECTED_VICTORIES_KEEP = dt.timedelta(days=30)
+MOD_RECHECK_EVERY = 300                          # s: the background re-check of pending / unchecked records
+MOD_RECHECK_BATCH = 10
+MOD_RECHECK_BUDGET = 12.0                        # s per record in the re-check (no long queue in the loop)
+PUBLIC_SOS = "moderation IN ('ok', 'unchecked')"
+_MOD_INFLIGHT: set[int] = set()                  # SOS alerts whose background check is running in this process
+
+
+def _is_spam(res: dict | None) -> bool:
+    return bool(res and res["verdict"] == "spam" and res["confidence"] >= MOD_SPAM_CONFIDENCE)
+
+
+def _rejected(module: str, category: str) -> JSONResponse:
+    return JSONResponse({"detail": tr(f"content_rejected_{module}"), "code": "content_rejected", "category": category},
+                        status_code=422)
+
+
+def _victories_today(user_id: int) -> int:
+    with db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM victories WHERE user_id = ? AND created_at >= ?",
+                            (user_id, _iso(_utcnow() - dt.timedelta(days=1)))).fetchone()[0]
+
+
+def _sos_today(user_id: int) -> int:
+    with db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM sos_alerts WHERE user_id = ? AND created_at >= ?",
+                            (user_id, _iso(_utcnow() - dt.timedelta(days=1)))).fetchone()[0]
+
+
+def _recent_texts(module: str, user_id: int) -> list[str]:
+    """The author's own texts of the last 24 hours (the flood heuristic), in the same shape as the new text."""
+    since = _iso(_utcnow() - dt.timedelta(days=1))
+    with db() as conn:
+        if module == "sos":
+            rows = conn.execute("SELECT landmark, description FROM sos_alerts WHERE user_id = ? AND created_at >= ?",
+                                (user_id, since)).fetchall()
+            return ["\n".join((r["landmark"], r["description"])) for r in rows]
+        rows = conn.execute("SELECT title, before_text, after_text FROM victories WHERE user_id = ? AND created_at >= ?",
+                            (user_id, since)).fetchall()
+        return ["\n".join((r["title"], r["before_text"], r["after_text"])) for r in rows]
+
+
+def _count_moderation() -> None:
+    with db() as conn:
+        bump(conn, "ai_moderations")
+
+
+def _spam_alert(module: str, user_id: int | None, source: str, category: str, reason: str, text: str) -> None:
+    """One alert for ME (+ the «spam_alert» event: push / Telegram — the type only). The reason and the fragment are
+    anonymised again; no IP, no contact. Zero-Log: the module and the source only."""
+    with db() as conn:
+        conn.execute("INSERT INTO spam_alerts (module, user_id, source, category, reason, snippet, created_at) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (module, user_id, source, category[:32], moderation.clean_reason(reason),
+                      moderation.snippet(text), _now_iso()))
+        bump(conn, "spam_alerts")
+        notify_admin_event("spam_alert", conn)
+    print("moderation:", module, "spam", source, flush=True)
+
+
+def _sos_text(row) -> str:
+    return "\n".join((row["landmark"] or "", row["description"] or ""))
+
+
+def _sos_outcome(alert_id: int, res: dict | None, source: str, only_from: tuple) -> str | None:
+    """Applies one AI result to an alert that is still in `only_from` (an administrator's decision is never undone).
+    None (the AI unavailable): clean text -> unchecked (published), soft signals -> pending (premoderation)."""
+    with db() as conn:
+        row = conn.execute("SELECT * FROM sos_alerts WHERE id = ?", (alert_id,)).fetchone()
+    if row is None or row["moderation"] not in only_from:
+        return None
+    text = _sos_text(row)
+    if _is_spam(res):
+        new = "hidden"
+    elif res is not None:
+        new = "ok"
+    else:
+        new = row["moderation"] if row["moderation"] == "unchecked" else (
+            "unchecked" if moderation.check(text).clean else "pending")
+    if new == row["moderation"]:
+        return new
+    with db() as conn:
+        changed = conn.execute("UPDATE sos_alerts SET moderation = ? WHERE id = ? AND moderation IN (SELECT value FROM "
+                               "json_each(?))", (new, alert_id, json.dumps(list(only_from)))).rowcount
+    if not changed:
+        return None
+    if new == "hidden":
+        _spam_alert("sos", row["user_id"], source, res["category"], res["reason"], text)
+    print("moderation: sos", new, source, flush=True)
+    return new
+
+
+async def _publish_sos(alert_id: int, was: str) -> None:
+    """Volunteers get an alert once: when it becomes public for the first time (never for «unchecked» -> «ok»)."""
+    if was in ("pending", "hidden") and not sos_disabled():
+        await broadcast_alert(alert_id)
+
+
+async def sos_moderate(alert_id: int, lang: str) -> None:
+    """The background check of a new alert (the client already has 202): up to 300 s, the patient queue included."""
+    _MOD_INFLIGHT.add(alert_id)
+    try:
+        with db() as conn:
+            row = conn.execute("SELECT landmark, description FROM sos_alerts WHERE id = ?", (alert_id,)).fetchone()
+        if row is None:
+            return
+        res = await gemini.moderate("sos", moderation.ai_text(row["landmark"], row["description"]), lang)
+        await run_in_threadpool(_count_moderation)
+        new = await run_in_threadpool(_sos_outcome, alert_id, res, "ai", ("pending",))
+        if new in ("ok", "unchecked"):
+            await _publish_sos(alert_id, "pending")
+    except Exception as e:                       # noqa: BLE001 — the alert stays pending, the re-check picks it up
+        print("moderation: sos error", type(e).__name__, flush=True)
+    finally:
+        _MOD_INFLIGHT.discard(alert_id)
+
+
+async def moderation_recheck() -> dict:
+    """Every 5 minutes: pending stories, SOS alerts left pending (a restart during the check) or published
+    unchecked are checked again with a short budget. ok -> published (an SOS alert is mailed if it was not yet);
+    spam -> rejected / hidden + an alert (source «recheck»); the AI still unavailable -> left as it is."""
+    now = _utcnow()
+    sos_orphan = _iso(now - dt.timedelta(seconds=gemini.MOD_BUDGET["sos"] + 60))
+    young = _iso(now - dt.timedelta(minutes=1))
+    with db() as conn:
+        wins = conn.execute("SELECT id, user_id, title, before_text, after_text FROM victories WHERE moderation = 'pending' "
+                            "AND created_at <= ? ORDER BY id LIMIT ?", (young, MOD_RECHECK_BATCH)).fetchall()
+        sos = conn.execute("SELECT id, moderation FROM sos_alerts WHERE status = 'active' AND ((moderation = 'pending' "
+                           "AND created_at <= ?) OR (moderation = 'unchecked' AND created_at <= ?)) ORDER BY id LIMIT ?",
+                           (sos_orphan, young, MOD_RECHECK_BATCH)).fetchall()
+    done = {"victories": 0, "sos": 0}
+    for w in wins:
+        res = await gemini.moderate("victories", moderation.ai_text(w["title"], w["before_text"], w["after_text"]),
+                                    budget=MOD_RECHECK_BUDGET)
+        if res is None:
+            break                                # the AI is still unavailable: try the rest next time
+        await run_in_threadpool(_count_moderation)
+        new = "rejected" if _is_spam(res) else "ok"
+        with db() as conn:
+            changed = conn.execute("UPDATE victories SET moderation = ? WHERE id = ? AND moderation = 'pending'",
+                                   (new, w["id"])).rowcount
+            if changed and new == "ok":
+                bump(conn, "victories_posted")
+        if changed and new == "rejected":
+            await run_in_threadpool(_spam_alert, "victories", w["user_id"], "recheck", res["category"], res["reason"],
+                                    "\n".join((w["title"], w["before_text"], w["after_text"])))
+        done["victories"] += changed
+    for r in sos:
+        if r["id"] in _MOD_INFLIGHT:
+            continue
+        with db() as conn:
+            row = conn.execute("SELECT landmark, description FROM sos_alerts WHERE id = ?", (r["id"],)).fetchone()
+        res = await gemini.moderate("sos", moderation.ai_text(row["landmark"], row["description"]),
+                                    budget=MOD_RECHECK_BUDGET)
+        if res is not None:
+            await run_in_threadpool(_count_moderation)
+        elif r["moderation"] == "unchecked":
+            continue
+        new = await run_in_threadpool(_sos_outcome, r["id"], res, "recheck", (r["moderation"],))
+        if new in ("ok", "unchecked"):
+            await _publish_sos(r["id"], r["moderation"])
+        done["sos"] += new is not None
+    return done
+
+
+async def _moderation_loop():
+    while True:
+        await asyncio.sleep(MOD_RECHECK_EVERY)
+        try:
+            await moderation_recheck()
+        except Exception as e:  # noqa: BLE001 — keep the loop alive, log only the type
+            print("moderation-recheck:", type(e).__name__, flush=True)
 
 
 # ---------------------------------------------------------------- Zero-PII analytics
@@ -2449,6 +2678,9 @@ def admin_stats(_admin: sqlite3.Row = Depends(admin_user)):
         rows = conn.execute("SELECT date, metric, count FROM analytics_daily").fetchall()
         users_total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         users_banned = conn.execute("SELECT COUNT(*) FROM users WHERE is_banned = 1").fetchone()[0]
+        spam_unread = conn.execute("SELECT COUNT(*) FROM spam_alerts WHERE is_read = 0").fetchone()[0]
+        mod_pending = (conn.execute("SELECT COUNT(*) FROM victories WHERE moderation = 'pending'").fetchone()[0]
+                       + conn.execute("SELECT COUNT(*) FROM sos_alerts WHERE moderation IN ('pending', 'hidden')").fetchone()[0])
         victories_total = conn.execute("SELECT COUNT(*) FROM victories WHERE is_demo = 0").fetchone()[0]
     per_day: dict[str, dict[str, int]] = {}
     for r in rows:
@@ -2466,6 +2698,7 @@ def admin_stats(_admin: sqlite3.Row = Depends(admin_user)):
         "today": total([days[0]]), "last7": total(days[:7]), "all_time": total(),
         "days": [{"date": d, **{k: per_day.get(d, {}).get(k, 0) for k in METRICS}} for d in days],
         "users_total": users_total, "users_banned": users_banned, "victories_total": victories_total,
+        "spam_alerts_unread": spam_unread, "moderation_pending": mod_pending,
         "generated_at": _iso(_utcnow()),
     }
 
@@ -2667,6 +2900,96 @@ def admin_unban(user_id: int, _admin: sqlite3.Row = Depends(admin_user)):
         item = _account_by_id(conn, user_id)
     print("admin: unban", flush=True)
     return item
+
+
+# ---- AI anti-spam in ME: the alert log and the premoderation queue
+_SPAM_PAGE_SQL = ("SELECT a.*, u.username, u.is_banned FROM spam_alerts a LEFT JOIN users u ON u.id = a.user_id "
+                  "WHERE (? = 0 OR a.is_read = 0) ORDER BY a.id DESC LIMIT ? OFFSET ?")
+_SPAM_COUNT_SQL = "SELECT COUNT(*) FROM spam_alerts WHERE (? = 0 OR is_read = 0)"
+
+
+class SpamReadIn(BaseModel):
+    ids: list[int] | None = Field(default=None, max_length=200)     # None = every alert
+
+
+@app.get("/api/admin/spam-alerts")
+def admin_spam_alerts(page: int = Query(1, ge=1, le=100_000), unread: int = Query(0, ge=0, le=1),
+                      _admin: sqlite3.Row = Depends(admin_user)):
+    limit = 25
+    with db() as conn:
+        total = conn.execute(_SPAM_COUNT_SQL, (unread,)).fetchone()[0]
+        n_unread = conn.execute(_SPAM_COUNT_SQL, (1,)).fetchone()[0]
+        pages = max(1, -(-total // limit))
+        page = min(page, pages)
+        rows = conn.execute(_SPAM_PAGE_SQL, (unread, limit, (page - 1) * limit)).fetchall()
+    return {"items": [{"id": r["id"], "module": r["module"], "user_id": r["user_id"], "username": r["username"],
+                       "is_banned": bool(r["is_banned"]), "source": r["source"], "category": r["category"],
+                       "reason": r["reason"], "snippet": r["snippet"], "is_read": bool(r["is_read"]),
+                       "created_at": r["created_at"]} for r in rows],
+            "page": page, "pages": pages, "total": total, "unread": n_unread}
+
+
+@app.post("/api/admin/spam-alerts/read")
+def admin_spam_read(body: SpamReadIn, _admin: sqlite3.Row = Depends(admin_user)):
+    with db() as conn:
+        if body.ids is None:
+            n = conn.execute("UPDATE spam_alerts SET is_read = 1 WHERE is_read = 0").rowcount
+        else:
+            n = conn.execute("UPDATE spam_alerts SET is_read = 1 WHERE is_read = 0 AND id IN "
+                             "(SELECT value FROM json_each(?))", (json.dumps(body.ids),)).rowcount
+    return {"marked": n}
+
+
+@app.get("/api/admin/moderation")
+def admin_moderation(_admin: sqlite3.Row = Depends(admin_user)):
+    """Premoderation: stories waiting (the AI was unavailable), SOS alerts pending or hidden as spam."""
+    with db() as conn:
+        wins = conn.execute("SELECT v.id, v.title, v.tags, v.before_text, v.after_text, v.created_at, v.user_id, "
+                            "u.username FROM victories v LEFT JOIN users u ON u.id = v.user_id "
+                            "WHERE v.moderation = 'pending' ORDER BY v.id").fetchall()
+        sos = conn.execute("SELECT s.id, s.region, s.category, s.landmark, s.description, s.moderation, s.created_at, "
+                           "s.user_id, u.username FROM sos_alerts s LEFT JOIN users u ON u.id = s.user_id "
+                           "WHERE s.status = 'active' AND s.moderation IN ('pending', 'hidden') ORDER BY s.id").fetchall()
+    return {"victories": [{"id": r["id"], "title": r["title"], "tags": [t for t in r["tags"].split(",") if t],
+                           "before": r["before_text"], "after": r["after_text"], "created_at": r["created_at"],
+                           "user_id": r["user_id"], "username": r["username"]} for r in wins],
+            "sos": [{"id": r["id"], "region": r["region"], "category": r["category"], "landmark": r["landmark"],
+                     "description": r["description"], "moderation": r["moderation"],
+                     "checking": r["id"] in _MOD_INFLIGHT, "created_at": r["created_at"],
+                     "user_id": r["user_id"], "username": r["username"]} for r in sos]}
+
+
+@app.post("/api/admin/moderation/{module}/{item_id}/{decision}")
+async def admin_moderation_decide(module: str, item_id: int, decision: str, background: BackgroundTasks,
+                                  _admin: sqlite3.Row = Depends(admin_user)):
+    """approve: the story goes to the feed / the alert is published (and mailed to volunteers if it never was);
+    reject: the story is marked rejected (deleted after 30 days) / the alert is deleted with its photos."""
+    if module not in ("victories", "sos") or decision not in ("approve", "reject"):
+        raise HTTPException(404, tr("sos_not_found"))
+
+    def apply():
+        with db() as conn:
+            if module == "victories":
+                row = conn.execute("SELECT moderation FROM victories WHERE id = ?", (item_id,)).fetchone()
+                if row is None:
+                    raise HTTPException(404, tr("victory_not_found"))
+                conn.execute("UPDATE victories SET moderation = ? WHERE id = ?",
+                             ("ok" if decision == "approve" else "rejected", item_id))
+                return row["moderation"]
+            row = conn.execute("SELECT moderation FROM sos_alerts WHERE id = ? AND status = 'active'", (item_id,)).fetchone()
+            if row is None:
+                raise HTTPException(404, tr("sos_not_found"))
+            if decision == "approve":
+                conn.execute("UPDATE sos_alerts SET moderation = 'ok' WHERE id = ?", (item_id,))
+            return row["moderation"]
+
+    was = await run_in_threadpool(apply)
+    if module == "sos" and decision == "reject":
+        await run_in_threadpool(delete_alerts, "id = ?", (item_id,))
+    elif module == "sos" and was in ("pending", "hidden") and not sos_disabled():
+        background.add_task(broadcast_alert, item_id)
+    print("moderation:", module, decision, "admin", flush=True)
+    return {"ok": True, "module": module, "id": item_id, "decision": decision}
 
 
 @app.get("/api/admin/victories")
@@ -3164,7 +3487,7 @@ def delete_alerts(where: str, args: tuple) -> tuple[int, int]:
 # Closed alerts with a rescue photo report form the public archive («💚 Rescue photo reports»):
 # no contact (wiped on closing), names/IINs/phones scrubbed, photos EXIF-free. Like active alerts they
 # are never removed automatically — only by the administrator or when the owning account is deleted.
-ARCHIVED = "status = 'resolved' AND report_text != ''"
+ARCHIVED = "status = 'resolved' AND report_text != '' AND moderation IN ('ok', 'unchecked')"
 
 
 def wipe_closed_contacts(conn: sqlite3.Connection) -> int:
@@ -3190,6 +3513,9 @@ def sos_cleanup() -> dict:
         conn.execute("DELETE FROM contact_codes WHERE expires_at <= ?", (_iso(now),))   # 15-minute codes / links
         conn.execute("DELETE FROM pending_registrations WHERE expires_at <= ?", (_iso(now),))   # unconfirmed sign-ups
         _reset_cleanup(conn)                     # password-reset links (15 min) and resend cooldowns
+        conn.execute("DELETE FROM spam_alerts WHERE created_at < ?", (_iso(now - SPAM_ALERTS_KEEP),))
+        conn.execute("DELETE FROM victories WHERE moderation = 'rejected' AND created_at < ?",
+                     (_iso(now - REJECTED_VICTORIES_KEEP),))
         live = {n for r in conn.execute("SELECT photos_json, report_photos_json FROM sos_alerts") for n in alert_files(r)}
     orphans = photos.sweep_orphans(live)          # files left behind by a crash or a manual DB edit
     return {"photos": orphans, "pending": pending, "events": events, "contacts_wiped": wiped}
@@ -3234,6 +3560,7 @@ def _public_alert(r: sqlite3.Row, viewer, closer: bool | None = None) -> dict:
             "by_author": r["report_user_id"] is not None and r["report_user_id"] == r["user_id"],
         } if r["status"] == "resolved" and r["report_text"] else None,
         "can_delete": is_admin,
+        "moderation": r["moderation"] if (mine or is_admin) else None,
     }
 
 
@@ -3243,7 +3570,7 @@ async def broadcast_alert(alert_id: int) -> dict:
     Zero-Log: only counts are printed."""
     with db() as conn:
         alert = conn.execute("SELECT * FROM sos_alerts WHERE id = ?", (alert_id,)).fetchone()
-        if alert is None:
+        if alert is None or alert["moderation"] not in ("ok", "unchecked"):     # never mail a hidden / pending alert
             return {"email": 0, "telegram": 0}
         vols = conn.execute("SELECT id, channel, destination, unsubscribe_token, source, lang FROM sos_volunteers "
                             "WHERE region = ? AND is_verified = 1", (alert["region"],)).fetchall()
@@ -3390,7 +3717,7 @@ def sos_one(alert_id: int, request: Request):
     target of the links in e-mails / Telegram. The contact goes ONLY to a signed-in viewer and ONLY while the
     alert is active; a closed record has no contact at all (wiped in the DB on closing, never in the answer)."""
     with db() as conn:
-        r = conn.execute(f"SELECT * FROM sos_alerts WHERE id = ? AND (status = 'active' OR ({ARCHIVED}))",
+        r = conn.execute(f"SELECT * FROM sos_alerts WHERE id = ? AND ((status = 'active' AND moderation IN ('ok', 'unchecked')) OR ({ARCHIVED}))",
                          (alert_id,)).fetchone()
     if r is None:
         raise HTTPException(404, tr("sos_not_found"))
@@ -3410,7 +3737,7 @@ def sos_list(request: Request, region: str = "", view: str = "active",
     if view not in ("active", "reports"):
         raise HTTPException(400, tr("sos_not_found"))
     key = "created_at" if view == "active" else "resolved_at"
-    q = "SELECT * FROM sos_alerts WHERE " + ("status = 'active'" if view == "active" else ARCHIVED)
+    q = "SELECT * FROM sos_alerts WHERE " + ("status = 'active' AND moderation IN ('ok', 'unchecked')" if view == "active" else ARCHIVED)
     args: list = []
     order, limit = f"{key} DESC, id DESC", SOS_PAGE
     if before:          # the id breaks ties between records from the same second
@@ -3439,8 +3766,12 @@ class SosIn(BaseModel):
 
 
 @app.post("/api/sos", status_code=201)
-def sos_create(item: SosIn, background: BackgroundTasks, user: sqlite3.Row = Depends(active_user)):
-    sos_guard(user)                                   # «under revision»: the administrator only
+async def sos_create(item: SosIn, background: BackgroundTasks, user: sqlite3.Row = Depends(active_user)):
+    """The administrator: published at once (201). Anyone else: local heuristics (obvious junk -> 422 at once), then the
+    alert is SAVED as «pending» and the answer is 202 {id, status, queued}; the AI check (≤ 300 s, the patient queue
+    included) runs in the background: ok / unsure -> published and mailed to volunteers; spam -> hidden + an alert in
+    ME; the AI unavailable for 300 s -> published «unchecked» (or premoderation if the heuristics saw soft signals)."""
+    await run_in_threadpool(sos_guard, user)          # «under revision»: the administrator only
     if item.consent is not True:
         raise HTTPException(400, tr("sos_consent"))
     if item.region not in REGIONS:
@@ -3452,37 +3783,80 @@ def sos_create(item: SosIn, background: BackgroundTasks, user: sqlite3.Row = Dep
         raise HTTPException(400, tr("sos_contact"))
     description, _ = scrub_pii(item.description.strip())     # names / IINs out of the public text
     landmark = " ".join(item.landmark.split())
+    admin = is_admin_row(user)
+    lang = LANG.get()
     # photos are validated and re-encoded (EXIF/GPS wiped) BEFORE anything is stored
     if len(item.photos) > photos.MAX_PHOTOS:
         raise HTTPException(400, tr("sos_photo_count", n=photos.MAX_PHOTOS))
-    try:
-        cleaned = [photos.clean_photo(photos.decode_data_url(p)) for p in item.photos]
-    except photos.PhotoError as e:
-        raise HTTPException(400, tr(str(e)))
-    now = _utcnow()
-    with db() as conn:
-        recent = conn.execute("SELECT COUNT(*) FROM sos_alerts WHERE user_id = ? AND created_at >= ?",
-                              (user["id"], _iso(now - dt.timedelta(days=1)))).fetchone()[0]
-        if recent >= SOS_PER_DAY and not is_admin_row(user):
+    if not admin:
+        if await run_in_threadpool(_sos_today, user["id"]) >= SOS_PER_DAY:     # the daily limit first: no AI spent
             raise HTTPException(429, tr("sos_limit", n=SOS_PER_DAY))
-        alert_id = conn.execute(
-            "INSERT INTO sos_alerts (user_id, region, category, landmark, description, contact_info, status, "
-            "created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, '')",   # '' = no expiry (legacy column)
-            (user["id"], item.region, item.category, landmark, description, contact, _iso(now))).lastrowid
-    if cleaned:
+        body = "\n".join((landmark, description))
+        prev = await run_in_threadpool(_recent_texts, "sos", user["id"])
+        chk = moderation.check(body, prev)
+        if chk.hard:                                  # the contact never goes into the alert log
+            await run_in_threadpool(_spam_alert, "sos", user["id"], "heuristic", chk.hard, "",
+                                    moderation.ai_text(landmark, description))
+            return _rejected("sos", chk.hard)
+
+    def decode():
         try:
-            names = photos.save_photos(alert_id, cleaned)
-        except OSError:
-            delete_alerts("id = ?", (alert_id,))
-            photos.delete_files([f"{alert_id}_{i}.jpg" for i in range(1, photos.MAX_PHOTOS + 1)])
-            raise HTTPException(500, tr("sos_photo_invalid"))
+            return [photos.clean_photo(photos.decode_data_url(p)) for p in item.photos]
+        except photos.PhotoError as e:
+            raise HTTPException(400, tr(str(e)))
+
+    cleaned = await run_in_threadpool(decode)
+
+    def store() -> int:
+        now = _utcnow()
         with db() as conn:
-            conn.execute("UPDATE sos_alerts SET photos_json = ? WHERE id = ?", (json.dumps(names), alert_id))
+            recent = conn.execute("SELECT COUNT(*) FROM sos_alerts WHERE user_id = ? AND created_at >= ?",
+                                  (user["id"], _iso(now - dt.timedelta(days=1)))).fetchone()[0]
+            if recent >= SOS_PER_DAY and not admin:
+                raise HTTPException(429, tr("sos_limit", n=SOS_PER_DAY))
+            alert_id = conn.execute(
+                "INSERT INTO sos_alerts (user_id, region, category, landmark, description, contact_info, status, "
+                "created_at, expires_at, moderation) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, '', ?)",   # '' = no expiry
+                (user["id"], item.region, item.category, landmark, description, contact, _iso(now),
+                 "ok" if admin else "pending")).lastrowid
+        if cleaned:
+            try:
+                names = photos.save_photos(alert_id, cleaned)
+            except OSError:
+                delete_alerts("id = ?", (alert_id,))
+                photos.delete_files([f"{alert_id}_{i}.jpg" for i in range(1, photos.MAX_PHOTOS + 1)])
+                raise HTTPException(500, tr("sos_photo_invalid"))
+            with db() as conn:
+                conn.execute("UPDATE sos_alerts SET photos_json = ? WHERE id = ?", (json.dumps(names), alert_id))
+        return alert_id
+
+    alert_id = await run_in_threadpool(store)
+    if not admin:
+        background.add_task(sos_moderate, alert_id, lang)       # after the answer: the client polls /api/sos/status
+        return JSONResponse({"id": alert_id, "status": "pending", "queued": gemini.is_queue_busy()}, status_code=202)
     with db() as conn:
         row = conn.execute("SELECT * FROM sos_alerts WHERE id = ?", (alert_id,)).fetchone()
     if not sos_disabled():           # «under revision»: the administrator's test alerts are not mailed to volunteers
         background.add_task(broadcast_alert, alert_id)    # published even if e-mail is not configured
     return _public_alert(row, user)
+
+
+@app.get("/api/sos/status/{alert_id}")
+def sos_status(alert_id: int, user: sqlite3.Row = Depends(current_user)):
+    """The author (or the administrator) follows the check of a new alert: pending | ok | unchecked | hidden,
+    queued — every Gemini key rests now and the check waits in the queue; review — premoderation by the administrator.
+    Anyone else -> 404 (whether the alert exists is not revealed)."""
+    with db() as conn:
+        r = conn.execute("SELECT user_id, moderation FROM sos_alerts WHERE id = ?", (alert_id,)).fetchone()
+    if r is None or (r["user_id"] != user["id"] and not is_admin_row(user)):
+        raise HTTPException(404, tr("sos_not_found"))
+    status = r["moderation"]
+    checking = status == "pending" and alert_id in _MOD_INFLIGHT
+    out = {"id": alert_id, "status": status, "queued": checking and gemini.is_queue_busy(),
+           "review": status == "pending" and not checking}
+    if status == "hidden":
+        out["detail"] = tr("content_rejected_sos")
+    return out
 
 
 @app.get("/api/sos/photos/{filename}")
@@ -3495,7 +3869,7 @@ def sos_photo(filename: str):
     alert_id = int(photos.NAME_RE.fullmatch(filename).group(1))
     with db() as conn:
         row = conn.execute("SELECT photos_json, report_photos_json FROM sos_alerts WHERE id = ? "
-                           f"AND (status = 'active' OR ({ARCHIVED}))", (alert_id,)).fetchone()
+                           f"AND ((status = 'active' AND moderation IN ('ok', 'unchecked')) OR ({ARCHIVED}))", (alert_id,)).fetchone()
     if row is None or filename not in alert_files(row) or not os.path.isfile(path):
         raise HTTPException(404, tr("sos_not_found"))
     return FileResponse(path, media_type="image/jpeg", headers={
@@ -3551,8 +3925,8 @@ def sos_report(alert_id: int, item: ReportIn, user: sqlite3.Row = Depends(active
         raise HTTPException(400, tr("sos_report_text"))
     text, _ = scrub_pii(text)
     with db() as conn:                                            # cheap checks before decoding images
-        row = conn.execute("SELECT status FROM sos_alerts WHERE id = ?", (alert_id,)).fetchone()
-    if row is None:
+        row = conn.execute("SELECT status, moderation FROM sos_alerts WHERE id = ?", (alert_id,)).fetchone()
+    if row is None or row["moderation"] not in ("ok", "unchecked"):          # not public: nothing to close
         raise HTTPException(404, tr("sos_not_found"))
     if row["status"] != "active":
         raise HTTPException(409, tr("sos_report_closed"))
@@ -3713,7 +4087,7 @@ def _mask_email(addr: str) -> str:
 def admin_sos_volunteers(_admin: sqlite3.Row = Depends(admin_user)):
     with db() as conn:
         rows = conn.execute("SELECT * FROM sos_volunteers ORDER BY region, source DESC, created_at DESC").fetchall()
-        alerts = conn.execute("SELECT region, COUNT(*) AS n FROM sos_alerts WHERE status = 'active' "
+        alerts = conn.execute("SELECT region, COUNT(*) AS n FROM sos_alerts WHERE status = 'active' AND moderation IN ('ok', 'unchecked') "
                               "GROUP BY region").fetchall()
     stats: dict[str, dict] = {}
     for r in rows:

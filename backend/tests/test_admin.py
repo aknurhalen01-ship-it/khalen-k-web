@@ -1,4 +1,5 @@
 """Self-check for admin rights and Zero-PII analytics against a throw-away database: python test_admin.py"""
+import asyncio
 import _paths  # noqa: F401,E402  (backend/ on sys.path, UTF-8 output)
 import os
 import sqlite3
@@ -114,8 +115,18 @@ check("users list has no personal fields",
       all(set(u) == {"id", "username", "auth_method", "created_at", "requests_today", "is_admin"} for u in users))
 
 # moderation
-vid = app.add_victory(app.VictoryIn(title="Тестовая победа", before="0123456789 было", after="0123456789 стало",
-                                    consent=True), row(user_id))["id"]
+# AI anti-spam (v78): this suite does not test the moderation — every check answers «ok»
+_gm = app.gemini
+
+
+async def _mod_ok(*_a, **_k):
+    return {"verdict": "ok", "category": "none", "confidence": 0.99, "reason": "ok", "model": "mock"}
+
+
+_gm.moderate = _mod_ok
+
+vid = asyncio.run(app.add_victory(app.VictoryIn(title="Тестовая победа", before="0123456789 было",
+                                                after="0123456789 стало", consent=True), row(user_id)))["id"]
 check("victory posted is counted", daily("victories_posted") == 1)
 check("admin can delete a victory", app.admin_delete_victory(vid, app.admin_user(row(admin_id)))["deleted"])
 check("deleting it again -> 404",
