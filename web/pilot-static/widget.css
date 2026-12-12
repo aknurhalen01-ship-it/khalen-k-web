@@ -1,14 +1,13 @@
 /* Khalen AI floating chat (widget.js) + the main-page banner. Same look as /pilot-agent: clean, ChatGPT-like. */
-.kw-root { --kw-bg: #fff; --kw-fg: #0d0d0d; --kw-muted: #6b6b6b; --kw-line: #e5e5e5; --kw-soft: #f4f4f4; --kw-ubg: #e2e8f0; --kw-logbg: #f3f5f7; --kw-ufg: #0f172a; --kw-cardbg: #ffffff; --kw-cardline: #cbd5e1; --kw-cardshadow: 0 1px 3px rgba(15,23,42,.08);
+.kw-root { /* the site's own tokens (index.html: --bg, --card, --line, --fg, --muted, --field, --radius); fallbacks only */
+  --kw-bg: var(--card, #fff); --kw-fg: var(--fg, #2b2a27); --kw-muted: var(--muted, #6b675f); --kw-line: var(--line, #e9e5dc);
+  --kw-soft: var(--field, #fdfcfa); --kw-logbg: var(--bg, #faf9f6); --kw-cardbg: var(--card, #fff); --kw-cardline: var(--line, #e9e5dc);
+  --kw-ubg: color-mix(in srgb, var(--fg, #2b2a27) 9%, var(--card, #fff)); --kw-ufg: var(--fg, #2b2a27);
+  --kw-cardshadow: var(--shadow-sm, 0 1px 2px rgba(0,0,0,.06)); --kw-radius: var(--radius, 18px);
   --kw-green: #10a37f; --kw-live: #22c55e; --kw-mark: #d1fae5; --kw-mark-fg: #065f46; --kw-mark-line: transparent;
   position: fixed; right: 20px; bottom: 20px; z-index: 9000; display: flex; flex-direction: column; align-items: flex-end; gap: 12px;
-  font: 14px/1.55 ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: var(--kw-fg); }
-:root[data-theme="dark"] .kw-root { --kw-bg: #212121; --kw-fg: #ececec; --kw-muted: #a3a3a3; --kw-line: #333; --kw-soft: #2f2f2f;
-  --kw-ubg: #334155; --kw-logbg: #171717; --kw-ufg: #f1f5f9; --kw-cardbg: #2a2a2a; --kw-cardline: #475569; --kw-cardshadow: 0 1px 3px rgba(0,0,0,.4); --kw-mark: rgba(16,185,129,.18); --kw-mark-fg: #a7f3d0; --kw-mark-line: rgba(52,211,153,.5); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .kw-root { --kw-bg: #212121; --kw-fg: #ececec; --kw-muted: #a3a3a3; --kw-line: #333; --kw-soft: #2f2f2f;
-    --kw-ubg: #334155; --kw-logbg: #171717; --kw-ufg: #f1f5f9; --kw-cardbg: #2a2a2a; --kw-cardline: #475569; --kw-cardshadow: 0 1px 3px rgba(0,0,0,.4); --kw-mark: rgba(16,185,129,.18); --kw-mark-fg: #a7f3d0; --kw-mark-line: rgba(52,211,153,.5); }
-}
+  font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: var(--kw-fg); }
+:root[data-theme="dark"] .kw-root { --kw-mark: rgba(16,185,129,.18); --kw-mark-fg: #a7f3d0; --kw-mark-line: rgba(52,211,153,.5); }
 .kw-root button { font: inherit; }
 .kw-pill { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border: 1px solid var(--kw-line);
   border-radius: 999px; background: var(--kw-bg); color: var(--kw-fg); font-weight: 600; cursor: pointer;
@@ -23,7 +22,7 @@
 .kw-open .kw-pill { display: none; }
 
 .kw-panel { width: 360px; height: 500px; max-height: calc(100vh - 40px); display: flex; flex-direction: column;
-  background: var(--kw-logbg); border: 1px solid var(--kw-line); border-radius: 18px; overflow: hidden;
+  background: var(--kw-logbg); border: 1px solid var(--kw-line); border-radius: var(--kw-radius); overflow: hidden;
   box-shadow: 0 16px 48px rgba(0,0,0,.2); animation: kw-in .18s ease-out; }
 .kw-panel[hidden] { display: none; }
 @keyframes kw-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -53,7 +52,7 @@
 .kw-dots i:nth-child(2) { animation-delay: .2s; } .kw-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes kw-blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 
-.kw-card { margin: 0; padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline); box-shadow: var(--kw-cardshadow); outline: 0;
+.kw-card { box-sizing: border-box; width: 100%; margin: 0; padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline); box-shadow: var(--kw-cardshadow); outline: 0;
   border-radius: 12px; white-space: normal; font-size: 13px; }
 .kw-ref { font-weight: 600; margin-bottom: 4px; }
 .kw-quote { opacity: .9; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
@@ -61,7 +60,7 @@
 .kw-go { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 999px; background: #10b981; color: #fff !important; text-decoration: none; font-weight: 600; font-size: 12px; }
 .kw-go:hover { background: #059669; }
 
-.kw-draft { margin-left: 0; padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline);
+.kw-draft { box-sizing: border-box; width: 100%; margin: 0; padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline);
   box-shadow: var(--kw-cardshadow); border-radius: 10px; font-size: 13px; }
 .kw-draft-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .kw-copy { border: 1px solid var(--kw-line); background: var(--kw-bg); color: var(--kw-fg); border-radius: 999px; padding: 2px 10px;

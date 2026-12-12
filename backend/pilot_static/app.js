@@ -339,6 +339,15 @@
     });
     $("msg").addEventListener("input", grow);
     $("newchat").addEventListener("click", newChat);
+    // the site's theme (/ui.js: data-theme on <html>, remembered in this browser) — the same switch as on the main page
+    var themeBtn = $("theme"), dark = function () { return document.documentElement.getAttribute("data-theme") === "dark"; };
+    var themeIcon = function () { themeBtn.textContent = dark() ? "☀" : "☾"; };
+    themeIcon();
+    themeBtn.addEventListener("click", function () {
+      if (window.KhalenUI) window.KhalenUI.setTheme(dark() ? "light" : "dark");
+      else document.documentElement.setAttribute("data-theme", dark() ? "light" : "dark");
+      themeIcon();
+    });
     $("menu").addEventListener("click", function () { side(!document.body.classList.contains("side-open")); });
     $("side-close").addEventListener("click", function () { side(false); });
     $("scrim").addEventListener("click", function () { side(false); });
