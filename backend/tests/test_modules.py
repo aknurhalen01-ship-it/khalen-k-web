@@ -358,6 +358,12 @@ check("navigation (v84): one menu (class tabs kept) with groups, side menu / str
       and ".nav-group { display:contents; }" in css and "html[data-ui=\"modern\"] .tabs.sidenav {" in css
       and "'khalen_nav_collapsed'" in uijs and "$$('.tabs a, .bottombar a')" in web
       and 'body.asleep-open .bottombar a:not([data-view="sos"])' in css)
+check("hub (v85): «/» = the hub in the modern look, the analyser in the classic one; counters from the public lists only",
+      "const VIEWS = ['home', 'lawyer'" in web and "const defaultView = () => (modernUi() ? 'home' : 'lawyer');" in web
+      and "if (key === 'lawyer') return modernUi() ? null : '/';" in web and 'id="view-home"' in html
+      and html.index('id="view-home"') < html.index('id="view-lawyer"') and 'id="eco"' in html
+      and "safe('sos?view=active')" in web and "safe('victories?limit=100')" in web and "hubCount(" in web
+      and "api('hub" not in web and 'html[data-ui="modern"] #view-lawyer > #eco { display:none; }' in css)
 check("CSP: no inline <script> code or style= attributes added",
       not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html) and " style=" not in html)
 
@@ -367,7 +373,7 @@ nginx = open(os.path.join(_paths.WEB, "..", "deploy", "nginx", "khalen-app.conf"
 card = html[html.index('eco-dl-page" href="/kai/appk/"') - 120: html.index('eco-dl-page" href="/kai/appk/"') + 900]
 check("home: the K-Ai APPK card links to its description page with the same «In development · Soon» badge as K-Chat",
       "eco-dl-soon" in card and 'data-i18n="eco.apk.soon"' in card and "eco-apk-badge" not in html and "Android · APK" not in html, card)
-kc = html[html.index('href="/kchat/"') - 120: html.index('href="/kchat/"') + 900]
+kc = html[html.index('eco-dl-page" href="/kchat/"') - 120: html.index('eco-dl-page" href="/kchat/"') + 900]
 check("home: the K-Chat card is a link to /kchat/ too, same «soon» badge, no longer a disabled group",
       "eco-dl-soon eco-dl-page" in kc and 'data-i18n="eco.apk.soon"' in kc and 'aria-disabled="true"' not in html, kc)
 check("/kchat/ keeps its plaque, nginx keeps 403 for the K-Chat APK",

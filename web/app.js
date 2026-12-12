@@ -78,10 +78,13 @@ function moduleRefused(status, data) {
   if (data.code === 'sos_disabled') { sosOff = true; applyModules(); }
   if (data.code === 'victories_submit_disabled') { victOff = true; applyModules(); }
 }
+/* «/» opens the hub (Главная) in the modern look and the analyser in the classic one (STARYI_DIZAINE). */
+const modernUi = () => document.documentElement.dataset.ui !== 'classic';
+const defaultView = () => (modernUi() ? 'home' : 'lawyer');
 const currentView = () => {
   const v = routeKey();
   return VIEWS.includes(v) ? v : (/^arnur-post-\d+$/.test(v) ? 'arnur' : (/^victory-\d+$/.test(v) ? 'feed'
-    : (SOS_ROUTE_RE.test(v) ? 'sos' : 'lawyer')));
+    : (SOS_ROUTE_RE.test(v) ? 'sos' : defaultView())));
 };
 /* Clean public addresses for search engines and shared links (pre-rendered by the server, backend/seo.py):
    /arnur, /arnur/{id}, /victories, /victories/{id}, /sos/reports, /sos/report/{id}. Inside the app the hash routes
@@ -107,7 +110,8 @@ function routeKey() {
 }
 function cleanPath(key) {
   let m;
-  if (key === '' || key === 'lawyer') return '/';
+  if (key === '' || key === 'home') return '/';
+  if (key === 'lawyer') return modernUi() ? null : '/';   // modern: the analyser lives on /#lawyer
   if (key === 'arnur') return '/arnur';
   if ((m = /^arnur-post-(\d{1,9})$/.exec(key))) return `/arnur/${m[1]}`;
   if (key === 'feed') return '/victories';
@@ -658,7 +662,7 @@ document.addEventListener('click', (e) => {
 });
 
 /* ================================================================ router */
-const VIEWS = ['lawyer', 'feed', 'sos', 'arnur', 'support', 'me', 'account'];
+const VIEWS = ['home', 'lawyer', 'feed', 'sos', 'arnur', 'support', 'me', 'account'];
 const ARNUR_POST_RE = /^arnur-post-(\d{1,9})$/;          // share links: #arnur-post-{id}
 let authKnown = false;      // /api/me answered at least once
 const VICTORY_RE = /^victory-(\d{1,9})$/;                // /victories/{id}: the feed, scrolled to that story
@@ -677,11 +681,12 @@ function route() {
   if (hash === 'privacy' || hash === 'terms') {
     openDoc(hash);
     history.replaceState(null, '', location.pathname + location.search);
-    if (!$$('.view').some((v) => !v.hidden)) showView('lawyer');
+    if (!$$('.view').some((v) => !v.hidden)) showView(defaultView() === 'home' ? 'home' : 'lawyer');
     return;
   }
-  syncUrl(VIEWS.includes(hash) ? hash : 'lawyer');
-  showView(VIEWS.includes(hash) ? hash : 'lawyer');
+  const key = VIEWS.includes(hash) ? hash : defaultView();
+  syncUrl(key);
+  showView(key === 'home' && !modernUi() ? 'lawyer' : key);
 }
 function showView(v) {
   for (const name of VIEWS) $('#view-' + name).hidden = name !== v;
@@ -693,6 +698,7 @@ function showView(v) {
   $('#nav-more').classList.toggle('active', !$$('.bottombar a').some((a) => a.dataset.view === v));
   setNavOpen(false);
   applySleep();                                    // during sleep mode only SOS / account stay open
+  if (v === 'home') loadHub();
   if (v === 'feed') loadFeed();
   if (v === 'sos') { showSos(); return; }        // keeps / restores its own scroll position
   if (v === 'arnur') loadArnur();
@@ -701,6 +707,28 @@ function showView(v) {
   window.scrollTo({ top: 0 });
 }
 window.addEventListener('hashchange', route);
+
+/* ---- the hub: short figures from the public lists (no extra server endpoint): the lists come in pages of 30 (SOS)
+   and up to 100 (victories), so a full page reads «30+» / «100+»; refreshed at most once a minute */
+let hubAt = 0;
+const hubCount = (n, cap) => (n >= cap ? `${cap}+` : fmtNum(n));
+async function loadHub() {
+  if (Date.now() - hubAt < 60000) return;
+  hubAt = Date.now();
+  const safe = (p) => api(p).catch(() => ({ ok: false }));
+  const [act, rep, vic, arn] = await Promise.all([safe('sos?view=active'), safe('sos?view=reports'),
+    safe('victories?limit=100'), safe('arnur?lang=' + encodeURIComponent(LANG))]);
+  const list = (r) => (r.ok && Array.isArray(r.data) ? r.data : null);
+  $('#hub-n-sos').textContent = list(act) ? hubCount(list(act).length, SOS_PAGE) : '—';
+  $('#hub-n-saved').textContent = list(rep) ? hubCount(list(rep).length, SOS_PAGE) : '—';
+  $('#hub-n-wins').textContent = list(vic) ? hubCount(list(vic).length, 100) : '—';
+  const posts = list(arn);
+  if (posts && posts.length) {
+    const p = [...posts].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+    const title = p.title.length > 70 ? p.title.slice(0, 70) + '…' : p.title;
+    $('#hub-arnur').replaceChildren(h('a', { href: `/arnur/${p.id}`, 'data-route': `arnur-post-${p.id}` }, title));
+  } else $('#hub-arnur').textContent = '—';
+}
 
 /* ---- the menu (look «modern»): ☰ in the header — on a wide screen full menu <-> strip of icons (remembered),
    on a tablet it opens over the page; «More» in the bottom bar of a phone opens the whole menu as a sheet */
@@ -3316,7 +3344,7 @@ document.addEventListener('click', (e) => {
   if (!window.KhalenUI) return;
   const look = e.target.closest('[data-ui-set]'), theme = e.target.closest('[data-theme-set]');
   if (e.target.closest('#theme-toggle')) window.KhalenUI.setTheme(window.KhalenUI.get().theme === 'dark' ? 'light' : 'dark');
-  else if (look) { window.KhalenUI.setMode(look.dataset.uiSet); setNavOpen(false); }
+  else if (look) { window.KhalenUI.setMode(look.dataset.uiSet); setNavOpen(false); route(); }
   else if (theme) window.KhalenUI.setTheme(theme.dataset.themeSet);
   else return;
   renderUiControls();
@@ -3329,6 +3357,8 @@ function setLanguage(lang) {
   applyI18n();
   renderUiControls();
   renderNavRail();
+  hubAt = 0;
+  if (!$('#view-home').hidden) loadHub();
   // everything rendered from JS is drawn again in the new language
   setAuthMode(authMode);
   renderUser();
