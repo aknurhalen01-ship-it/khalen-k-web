@@ -19,10 +19,14 @@ What is kept from the HTML:
   text of the unit (no number, no footnotes) extended word by word until it is unique on the page,
   so the browser highlights exactly this sub-point.
 
-The build goes to <db>.tmp and replaces the database atomically; a failed download keeps the old DB.
+Safety: the build goes to <db>.tmp, then PRAGMA integrity_check, the FTS integrity check, every code in
+both languages present (> 3000 RU articles in all, per-code minimums) and no shrink below 90 % of the
+current index; only then os.replace() swaps it in. Network errors, an incomplete answer from adilet or a
+failed check leave the current codes_rk.db untouched (exit code 1). Run weekly by khalen-codes-sync.timer.
 """
 import argparse
 import datetime as dt
+import fcntl
 import json
 import os
 import re
@@ -41,7 +45,14 @@ from pilot_engine import stem_string  # noqa: E402  (same stemmer for the index 
 
 DATA = os.environ.get("KHALEN_DATA", "/opt/khalen-k/data")
 DB_PATH = os.environ.get("CODES_DB", os.path.join(DATA, "codes_rk.db"))
-INTERMEDIATE = os.path.join(DATA, "adilet_intermediate.pem")
+# adilet's intermediate CA: env ADILET_CA -> data/ (server) -> the copy kept in git (deploy/certs/)
+CA_CANDIDATES = [os.environ.get("ADILET_CA", ""), os.path.join(DATA, "adilet_intermediate.pem"),
+                 os.path.join(HERE, "..", "deploy", "certs", "adilet_intermediate.pem"),
+                 "/opt/khalen-k/deploy/certs/adilet_intermediate.pem"]
+# a new base replaces the old one only if every code is there in both languages and big enough
+MIN_ARTICLES = {"appk": 150, "gk": 1000, "koap": 900, "tk": 200, "kobs": 250, "uk": 400}
+MIN_TOTAL_RU = 3000
+MAX_SHRINK = 0.90           # and not smaller than 90 % of the current base (a half-broken page is not an update)
 API = "https://adilet.zan.kz/api/documents/by-ngr/{ngr}?language={lang}"
 PAGE = "https://adilet.zan.kz/{lang}/docs/{ngr}"
 UA = "Mozilla/5.0 (compatible; khalen-k-codes-sync/1.0)"
@@ -73,10 +84,55 @@ BLOCK_TAGS = ("p", "h1", "h2", "h3", "h4", "h5", "h6")
 
 
 def ssl_context() -> ssl.SSLContext:
+    """System roots + adilet's intermediate CA; hostname and chain are still fully verified."""
     ctx = ssl.create_default_context()
-    if os.path.isfile(INTERMEDIATE):
-        ctx.load_verify_locations(INTERMEDIATE)
+    for p in CA_CANDIDATES:
+        if p and os.path.isfile(p):
+            ctx.load_verify_locations(p)
+            break
     return ctx
+
+
+class ValidationError(RuntimeError):
+    pass
+
+
+def validate(tmp: str, db_path: str, only) -> dict:
+    """PRAGMA integrity_check + FTS integrity + every code/language present and big enough."""
+    conn = sqlite3.connect(tmp)
+    try:
+        ic = conn.execute("PRAGMA integrity_check").fetchone()[0]
+        if ic != "ok":
+            raise ValidationError(f"integrity_check: {ic}")
+        conn.execute("INSERT INTO articles_fts(articles_fts) VALUES ('integrity-check')")
+        counts = {(c, lg): n for c, lg, n in conn.execute(
+            "SELECT a.code, a.lang, COUNT(DISTINCT a.id) FROM articles a JOIN units u ON u.article_id = a.id "
+            "WHERE u.is_repealed = 0 GROUP BY a.code, a.lang")}
+        fts = conn.execute("SELECT COUNT(*) FROM articles_fts").fetchone()[0]
+    finally:
+        conn.close()
+    want = [c for c in CODES if not only or c in only]
+    for code in want:
+        for lg in LANGS:
+            n = counts.get((code, lg), 0)
+            if n < MIN_ARTICLES[code]:
+                raise ValidationError(f"{code}/{lg}: {n} articles < {MIN_ARTICLES[code]}")
+    total_ru = sum(n for (c, lg), n in counts.items() if lg == "rus")
+    if not only and total_ru < MIN_TOTAL_RU:
+        raise ValidationError(f"total RU articles {total_ru} < {MIN_TOTAL_RU}")
+    if only and os.path.abspath(db_path) == os.path.abspath(DB_PATH):
+        raise ValidationError("--only builds a partial base: it never replaces the main codes_rk.db (use --db)")
+    if os.path.isfile(db_path) and not only:
+        try:
+            old = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            old_fts = old.execute("SELECT COUNT(*) FROM articles_fts").fetchone()[0]
+            old.close()
+        except sqlite3.Error:
+            old_fts = 0                         # the old base is unreadable: any valid new one is better
+        if old_fts and fts < old_fts * MAX_SHRINK:
+            raise ValidationError(f"index shrank: {fts} units vs {old_fts} in the current base")
+    return {"integrity": ic, "fts_units": fts, "articles_ru": total_ru,
+            "articles_kz": sum(n for (c, lg), n in counts.items() if lg == "kaz")}
 
 
 def fetch(ngr: str, lang: str, ctx) -> dict:
@@ -271,8 +327,34 @@ CREATE VIRTUAL TABLE articles_fts USING fts5(title, text, stems, code UNINDEXED,
 
 
 def build(db_path: str, only=None) -> dict:
-    ctx = ssl_context()
+    """Build into <db>.tmp, validate, then os.replace(); on ANY failure the old base stays untouched."""
     tmp = db_path + ".tmp"
+    lock = open(db_path + ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)      # one sync at a time
+    except OSError:
+        raise SystemExit("another sync_codes.py is running")
+    try:
+        stats = _build_tmp(tmp, only)
+        stats["_check"] = validate(tmp, db_path, only)
+        fd = os.open(tmp, os.O_RDONLY)
+        os.fsync(fd)
+        os.close(fd)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, db_path)                              # atomic on the same file system
+        dfd = os.open(os.path.dirname(os.path.abspath(db_path)), os.O_RDONLY)
+        os.fsync(dfd)
+        os.close(dfd)
+        return stats
+    finally:
+        for p in (tmp, tmp + "-journal", tmp + "-wal", tmp + "-shm"):
+            if os.path.exists(p):
+                os.remove(p)
+        lock.close()
+
+
+def _build_tmp(tmp: str, only=None) -> dict:
+    ctx = ssl_context()
     if os.path.exists(tmp):
         os.remove(tmp)
     conn = sqlite3.connect(tmp)
@@ -333,8 +415,6 @@ def build(db_path: str, only=None) -> dict:
     conn.commit()
     conn.execute("VACUUM")
     conn.close()
-    os.replace(tmp, db_path)
-    os.chmod(db_path, 0o644)
     return stats
 
 
@@ -344,5 +424,11 @@ if __name__ == "__main__":
     ap.add_argument("--only", default="")
     args = ap.parse_args()
     only = {x.strip() for x in args.only.split(",") if x.strip()} or None
-    st = build(args.db, only)
-    print(json.dumps(st, ensure_ascii=False))
+    t0 = time.time()
+    try:
+        st = build(args.db, only)
+    except Exception as e:                       # noqa: BLE001  (network, adilet, validation)
+        print(f"FAILED, the current base is kept: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        sys.exit(1)
+    print(json.dumps(st["_check"], ensure_ascii=False))
+    print(f"OK: {args.db} replaced in {time.time() - t0:.0f}s", flush=True)

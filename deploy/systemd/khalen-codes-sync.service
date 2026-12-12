@@ -1,0 +1,35 @@
+# /etc/systemd/system/khalen-codes-sync.service
+# Weekly refresh of /opt/khalen-k/data/codes_rk.db (6 codes of the RK from adilet.zan.kz) for /pilot-agent.
+# backend/sync_codes.py builds codes_rk.db.tmp, checks PRAGMA integrity_check, the FTS index and that all
+# 6 codes are there in RU + KZ (> 3000 RU articles), and only then swaps it in with os.replace();
+# if adilet is down or returns incomplete data the current base stays untouched (the unit fails, see journal).
+# Low priority so it never disturbs khalen-backend. Started by khalen-codes-sync.timer.
+# Run by hand:  systemctl start khalen-codes-sync.service && journalctl -u khalen-codes-sync -n 20
+[Unit]
+Description=Refresh codes_rk.db (6 codes of the RK from adilet.zan.kz)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=khalen
+Group=khalen
+WorkingDirectory=/opt/khalen-k/backend
+ExecStart=/opt/khalen-k/backend/venv/bin/python -B /opt/khalen-k/backend/sync_codes.py
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=10
+MemoryMax=300M
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/khalen-k/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes

@@ -54,6 +54,8 @@ uploads/
 id_ed25519*
 id_rsa*
 *.pem
+# …except the PUBLIC intermediate CA of adilet.zan.kz (no key inside; used by backend/sync_codes.py)
+!deploy/certs/adilet_intermediate.pem
 *.key
 *.jks
 *.p12
