@@ -123,9 +123,11 @@ mark { background: var(--mark); color: var(--mark-fg); border-bottom: 1px solid 
 .btn.primary:hover { background: #059669; border-color: #059669; filter: none; }
 .btn.ghost { background: none; }
 .btn:hover { filter: brightness(.96); }
-.draft { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); }
+.draft { box-sizing: border-box; width: 100%; max-width: 680px; margin-top: 14px; padding: 16px 20px; border: 1px solid var(--line);
+  border-radius: 14px; background: var(--card); box-shadow: var(--shadow-sm); }   /* a neat sheet of paper */
 .draft strong { margin-right: 10px; }
-.draft pre { white-space: pre-wrap; font: 13.5px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; margin: 10px 0 0; }
+.draft pre { white-space: pre-wrap; font: 13.5px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; margin: 10px 0 0; padding: 0; }
+.draft pre:last-child { margin-bottom: 0; }
 .opts { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0 44px; }
 .chip { padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); cursor: pointer; font-size: 13.5px; }
 .chip:hover { background: var(--soft); }
