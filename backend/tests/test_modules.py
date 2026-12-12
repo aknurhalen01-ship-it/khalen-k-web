@@ -452,7 +452,7 @@ check("«Support»: no third-party widget — no iframe / script / embed / objec
       and "donationalerts" not in css.lower() and "<iframe" not in html.lower())
 check("«Support» (v89): a gift to a private individual — the author — under art. 506 of the Civil Code (adilet), not a payment, and the CSP stays strict",
       "ст. 506 Гражданского кодекса" in sup and "физическому лицу — автору проекта Khalen K" in sup and "K990000409_" in sup
-      and "506-бабына" in i18n and "Article 506 of the Civil Code" in i18n and "гражданской инициатив" not in sup
+      and "506-бабына" in i18n and "Article 506 of the Civil Code" in i18n and "гражданской инициатив" not in sup and "донат (дарение)" in sup and "донаттар" in i18n and "пожертвовани" not in sup
       and 'data-i18n="support.legal"' in sup and " style=" not in html
       and not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html)
       and "script-src 'self'" in nginx_headers and "style-src 'self'" in nginx_headers
