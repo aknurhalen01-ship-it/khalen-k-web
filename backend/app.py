@@ -621,6 +621,10 @@ app.include_router(local_node.router)
 from seo import seo_router  # noqa: E402
 app.include_router(seo_router)
 
+# /pilot-agent test bench: offline APPK assistant (no LLM), encrypted dialogue state in pilot_sessions
+from pilot_router import router as pilot_router  # noqa: E402
+app.include_router(pilot_router)
+
 
 # ---------------------------------------------------------------- sleep mode (maintenance switch)
 # While it is on, every API call answers 503 except for the administrator's session. These stay
