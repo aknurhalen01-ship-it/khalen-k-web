@@ -23,11 +23,11 @@
 .kw-open .kw-pill { display: none; }
 
 .kw-panel { width: 360px; height: 500px; max-height: calc(100vh - 40px); display: flex; flex-direction: column;
-  background: var(--kw-bg); border: 1px solid var(--kw-line); border-radius: 18px; overflow: hidden;
+  background: var(--kw-logbg); border: 1px solid var(--kw-line); border-radius: 18px; overflow: hidden;
   box-shadow: 0 16px 48px rgba(0,0,0,.2); animation: kw-in .18s ease-out; }
 .kw-panel[hidden] { display: none; }
 @keyframes kw-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.kw-head { display: flex; align-items: center; gap: 7px; line-height: 1; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--kw-line); }
+.kw-head { display: flex; align-items: center; gap: 7px; line-height: 1; background: var(--kw-bg); padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--kw-line); }
 .kw-head .kw-online { font-size: 11.5px; }
 .kw-title { flex: 1; min-width: 0; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kw-new { display: inline-flex; align-items: center; line-height: 1.4; border: 1px solid var(--kw-line); background: none; color: var(--kw-fg); border-radius: 999px; padding: 2px 8px;
@@ -121,3 +121,5 @@
   :root:not([data-theme]) .kw-banner-full { color: #8fe9d6; }
 }
 @media (prefers-reduced-motion: reduce) { .kw-banner-open { transition: none; } }
+/* the footer (quick replies + composer) shares the messages background: one surface under the header */
+.kw-opts, .kw-form-wrap { background: transparent; border-top: none; }
