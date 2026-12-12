@@ -101,7 +101,8 @@ button { font: inherit; color: inherit; }
 .think-line.swap { animation: rise .3s ease-out; }
 
 /* cards */
-.cards { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; margin-top: 14px;
+  align-items: start; }   /* compact: 2–3 norm cards per row, one per row on phones */
 .card { box-sizing: border-box; width: 100%; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-size: 14.5px; }
 .card h3 { margin: 0 0 6px; font-size: 15px; }
 .card p { margin: 4px 0; }
