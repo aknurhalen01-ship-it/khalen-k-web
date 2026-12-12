@@ -112,9 +112,15 @@
       if (first < 0 || i < first) return;
       var b = el("div", "kw-msg " + (m.r === "u" ? "u" : "a"));
       if (m.r !== "u") b.appendChild(el("span", "kw-ava", "K"));
-      b.appendChild(el("div", "kw-txt", m.t));
-      if (m.c && m.c.length) m.c.forEach(function (c) { b.appendChild(card(c)); });
-      if (m.d && m.d.text) b.appendChild(draft(m.d));
+      var body = el("div", "kw-body");                 // text, a column of norm cards, the draft — next to the avatar
+      body.appendChild(el("div", "kw-txt", m.t));
+      if (m.c && m.c.length) {
+        var cs = el("div", "kw-cards");
+        m.c.forEach(function (c) { cs.appendChild(card(c)); });
+        body.appendChild(cs);
+      }
+      if (m.d && m.d.text) body.appendChild(draft(m.d));
+      b.appendChild(body);
       log.appendChild(b);
     });
     var last = h.length ? h[h.length - 1] : null;

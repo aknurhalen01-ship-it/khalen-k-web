@@ -41,11 +41,9 @@
 .kw-msg { display: flex; gap: 9px; overflow-wrap: anywhere; }
 .kw-msg.a { align-self: stretch; }
 .kw-msg.u { align-self: flex-end; max-width: 85%; background: var(--kw-ubg); color: var(--kw-ufg); padding: 8px 13px; border-radius: 18px; }
-.kw-txt { white-space: pre-wrap; min-width: 0; flex: 1; }
-.kw-msg.a > .kw-txt + .kw-card, .kw-msg.a .kw-card { margin-left: 0; }
-.kw-msg.a { flex-wrap: wrap; }
-.kw-msg.a .kw-txt { flex: 1 1 calc(100% - 34px); }
-.kw-msg.a .kw-card { flex: 1 1 100%; margin-left: 33px; }
+.kw-txt { white-space: pre-wrap; }
+.kw-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.kw-cards { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-left: 0; }
 .kw-ava { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700;
   color: #fff; background: linear-gradient(135deg, #10a37f, #14b8a6); }
 .kw-err { color: #dc2626; }
@@ -55,15 +53,15 @@
 .kw-dots i:nth-child(2) { animation-delay: .2s; } .kw-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes kw-blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 
-.kw-card { padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline); box-shadow: var(--kw-cardshadow); outline: 0;
-  border-radius: 10px; white-space: normal; font-size: 13px; }
+.kw-card { margin: 0; padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline); box-shadow: var(--kw-cardshadow); outline: 0;
+  border-radius: 12px; white-space: normal; font-size: 13px; }
 .kw-ref { font-weight: 600; margin-bottom: 4px; }
 .kw-quote { opacity: .9; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .kw-quote mark { background: var(--kw-mark); color: var(--kw-mark-fg); border-bottom: 1px solid var(--kw-mark-line); padding: 0 2px; border-radius: 3px; }
 .kw-go { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 999px; background: #10b981; color: #fff !important; text-decoration: none; font-weight: 600; font-size: 12px; }
 .kw-go:hover { background: #059669; }
 
-.kw-draft { flex: 1 1 100%; margin-left: 33px; padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline);
+.kw-draft { margin-left: 0; padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline);
   box-shadow: var(--kw-cardshadow); border-radius: 10px; font-size: 13px; }
 .kw-draft-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .kw-copy { border: 1px solid var(--kw-line); background: var(--kw-bg); color: var(--kw-fg); border-radius: 999px; padding: 2px 10px;
