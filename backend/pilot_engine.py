@@ -497,7 +497,9 @@ def extract_who(text: str, subject):
 
 # only spoken: nothing on paper yet — no decision to appeal, the appeal itself has to be filed first
 _ORAL = re.compile(r"было устно|(?<!\w)на словах|устно (отказ|сказал|ответил|объяснил)|отказ\w* устно|устн\w* отказ|"
-                   r"не принял\w* (мое |моё |наше )?(заявлени|обращени|документ)|не приняли|отказал\w* принять|ауызша")
+                   r"не принял\w* (мое |моё |наше )?(заявлени|обращени|документ)|не приняли|отказал\w* принять|ауызша|"
+                   r"устно при разговоре|при разговоре устно|не было письменного ответа|письменного ответа не было|"
+                   r"письменного (ответа|отказа) (нет|не дали)|мне так сказали|(отказали|сказали) на словах")
 
 
 def extract_facts(text: str, lang: str) -> dict:
@@ -1233,7 +1235,7 @@ def _answer_oral_gov(st, text, lang) -> dict:
 
 
 def _answer_topic(st, topic, text, lang) -> dict:
-    if topic == "akimat" and extract_facts(text, lang)["oral_only"]:
+    if topic == "akimat" and (extract_facts(text, lang)["oral_only"] or (st.get("facts") or {}).get("oral_only")):
         return _answer_oral_gov(st, text, lang)
     sc = S[topic]
     _fill_slots(st, text, lang, topic)
@@ -2024,6 +2026,10 @@ def _step(st: dict, text: str, lang: str = None) -> dict:
     if st.get("mode") != "appk" and (
             (subject and st.get("subject") and subject != st["subject"])
             or (st.get("consult") and (subject or detect_act(t) or (consult_intent(t) or st["consult"]) != st["consult"]))):
+        if subject and not st.get("consult") and len(t) <= 40 and not detect_act(t):
+            # a short answer to «какой орган?» («В акимате»): the same case, specified — keep oral_only, справка, чек …
+            st.update(subject=None, topic=None, last_norms=[], bridge=None)
+            return _triage(st, t, lang)
         label = _archive(st)
         return _announce(st, _triage(st, t, lang), label)
 
