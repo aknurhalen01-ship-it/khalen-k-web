@@ -102,14 +102,16 @@ button { font: inherit; color: inherit; }
 
 /* cards */
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; margin-top: 14px;
-  align-items: start; }   /* compact: 2–3 norm cards per row, one per row on phones */
+  align-items: stretch; }   /* compact: 2–3 norm cards per row, one per row on phones; equal heights in a row */
 .card { box-sizing: border-box; width: 100%; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-size: 14.5px; }
 .card h3 { margin: 0 0 6px; font-size: 15px; }
 .card p { margin: 4px 0; }
-.card.cite { border-left: 3px solid #10b981; }
+.card.cite { display: flex; flex-direction: column; height: 100%; }   /* one even frame, buttons on one line */
+.cite-text { border: 0; padding: 0; }
 .cite-ref { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
 .cite-text { margin: 0; color: var(--fg); opacity: .9; }
 mark { background: var(--mark); color: var(--mark-fg); border-bottom: 1px solid var(--mark-line); padding: 0 2px; border-radius: 3px; }
+.cite-links { margin-top: auto !important; padding-top: 10px; }
 .cite-links, .arts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; font-size: 13px; }
 .arts a { color: var(--green); }
 .checks { margin: 0; padding-left: 0; list-style: none; }

@@ -160,6 +160,44 @@ def article_link(code: str, num: str, lang: str):
     return r
 
 
+_HEADING = re.compile(r"(Глава|Раздел|Параграф|Подраздел|\d+-тарау|\d+-бөлім)\b", re.I)
+
+
+def _continuation(uid, colon: bool, budget: int = 300) -> str:
+    """A lead-in cut at «:» or a very short point (ст. 190 п. 2 УК, ст. 960 ГК): the next 2–3 sub-points of the same
+    article (up to ~300 chars), so the card reads as a finished thought: sub-points and the trailing sanction / text,
+    never the next part of the article or a chapter heading that the parser glued to its end."""
+    if not db_ready():
+        return ""
+    conn = _db()
+    try:
+        rows = conn.execute(
+            "SELECT n.kind, n.label, n.text FROM units n JOIN units u ON u.id = ? "
+            "WHERE n.article_id = u.article_id AND n.seq > u.seq AND n.is_repealed = 0 ORDER BY n.seq LIMIT 3",
+            (uid,)).fetchall()
+    except sqlite3.Error:
+        return ""
+    finally:
+        conn.close()
+    out, used = [], 0
+    for kind, label, text in rows:
+        line = (text or "").strip()
+        if kind not in ("sub", "text") or _HEADING.match(line):
+            break
+        if label and not line.startswith(label.strip()):
+            line = f"{label.strip()} {line}"
+        if not line:
+            continue
+        if used + len(line) > budget:
+            room = budget - used
+            if room > 60:
+                out.append(line[:room].rsplit(" ", 1)[0] + " …")
+            break
+        out.append(line)
+        used += len(line)
+    return ("\n" + "\n".join(out)) if out else ""
+
+
 def norm_card(hit: dict, lang: str) -> dict:
     name = CODE_NAME[hit["code"]][1 if lang == "kz" else 0]
     ref = L(lang, f"ст. {hit['num']} {name}", f"{name} {hit['num']}-бап")
@@ -169,6 +207,8 @@ def norm_card(hit: dict, lang: str) -> dict:
     elif hit["kind"] == "note":
         ref += L(lang, ", примечание", ", ескерту")
     quote = hit["text"] if len(hit["text"]) <= 520 else hit["text"][:500].rsplit(" ", 1)[0] + " …"
+    if hit.get("uid") and (quote.rstrip().endswith(":") or len(quote) < 110):
+        quote += _continuation(hit["uid"], quote.rstrip().endswith(":"))
     card = {"type": "norm", "code": hit["code"], "code_name": name, "num": hit["num"], "ref": ref, "title": hit["title"],
             "quote": quote, "highlight": hit["phrase"], "url": hit["url"], "article_url": hit["article_url"]}
     if hit.get("amended"):
