@@ -875,10 +875,25 @@ function track(event) {
 const STAT_KEYS = ['unique_visitors', 'page_views', 'ai_analyses', 'registrations', 'victories_posted'];
 const fmtNum = (n) => Number(n || 0).toLocaleString(locale());
 const fmtDay = (iso) => { const d = new Date(iso + 'T00:00:00'); return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}, ${d.toLocaleDateString(locale(), { weekday: 'short' })}`; };
+/* ME tables. Every cell gets data-label = its column header, so on a narrow screen (CSS, <= 900 px) each row becomes
+   a small card «header: value» instead of a table with a horizontal scroll; a column without a header holds the buttons.
+   Number cells get the class «num» (right-aligned, tabular figures on a wide screen). */
 function table(el, head, rows) {
+  const list = Array.isArray(rows) ? rows : [rows];
+  for (const tr of list) {
+    if (!(tr instanceof Element)) continue;
+    [...tr.children].forEach((td, i) => {
+      if (td.tagName !== 'TD' || td.hasAttribute('colspan')) return;
+      const label = head[i];
+      if (label) td.dataset.label = label;
+      else td.classList.add('cell-actions');
+      if (/^[\d\s\u00a0.,%+−-]+$/.test(td.textContent.trim()) && td.textContent.trim()) td.classList.add('num');
+    });
+  }
+  el.classList.add('rtable');
   el.replaceChildren(
-    h('thead', null, h('tr', null, head.map((c) => h('th', null, c)))),
-    h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: String(head.length), class: 'muted' }, t('me.noData')))),
+    h('thead', null, h('tr', null, head.map((c) => h('th', { scope: 'col' }, c)))),
+    h('tbody', null, list.length ? list : h('tr', null, h('td', { colspan: String(head.length), class: 'muted' }, t('me.noData')))),
   );
 }
 

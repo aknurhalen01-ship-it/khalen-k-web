@@ -346,6 +346,11 @@ check("look / theme: switches in the header, the profile and the footer; CSS by 
       and 'html[data-theme="dark"] {' in css and ":root:not([data-theme])" in css
       and all(f"'{k}': {{ kk: " in i18n for k in ("ui.title", "ui.modern", "ui.classic", "ui.light", "ui.dark",
                                                   "ui.toDark", "ui.toLight", "ui.local", "ui.short")))
+check("ME (v83): table() labels the cells (cards on a narrow screen), no forced nowrap on cells, two columns on a wide screen",
+      "td.dataset.label = label" in web and "el.classList.add('rtable')" in web
+      and "white-space:nowrap; }" not in css[css.index("table.data th, table.data td {"):][:120]
+      and "td::before { content:attr(data-label)" in css and "#view-me:not([hidden]) { display:grid;" in css
+      and html.count('class="card span-2"') >= 5)
 check("CSP: no inline <script> code or style= attributes added",
       not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html) and " style=" not in html)
 
