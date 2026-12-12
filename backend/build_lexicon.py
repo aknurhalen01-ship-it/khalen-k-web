@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the emotion-pragmatic lexicon of the pilot «Законодательный SOS»: data/emotion_lexicon.json (+ a copy in backend/).
+"""Build the emotion-pragmatic lexicon of the pilot «Законодательный SOS»: data/emotion_lexicon.json (server only, not in git).
 
 Sources (downloaded at build time, never committed raw):
   * RusEmoLex  — https://github.com/nl-pi/rusemolex   (1 024 units, classes: радость / удивление / злость / страх / грусть)
@@ -10,7 +10,7 @@ is a plain dict hit. Plus a hand-checked block of RU + KZ markers (phrases, weig
 
 Categories: positive_goal, confusion, anger, fear, despair + the neutral base neutral_consult (markers only).
 
-Usage:  python3 build_lexicon.py [--data DIR] [--copy DIR]
+Usage:  python3 build_lexicon.py [--data DIR] [--copy DIR]   (--copy: an extra copy, e.g. for a staging test)
 TLS is always verified; the result is written atomically and must stay under 150 KB.
 """
 import argparse
@@ -194,13 +194,13 @@ def write_atomic(path: str, blob: bytes):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=os.environ.get("KHALEN_DATA", "/opt/khalen-k/data"))
-    ap.add_argument("--copy", default=HERE)
+    ap.add_argument("--copy", default=None)
     a = ap.parse_args()
     out, n_emo, n_sent, n_clash = build()
     blob = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(blob) > MAX_SIZE:
         sys.exit(f"FAILED: {len(blob)} bytes > {MAX_SIZE}, nothing written")
-    for d in dict.fromkeys([a.data, a.copy]):
+    for d in dict.fromkeys(x for x in (a.data, a.copy) if x):
         write_atomic(os.path.join(d, "emotion_lexicon.json"), blob)
     n_mark = sum(len(m) for m in MARKERS.values())
     kz = sum(1 for m in MARKERS.values() for p, _ in m if re.search(r"[әғқңөұүһі]", p))

@@ -711,7 +711,7 @@ TONE = {
                       ("Отличный настрой. Главное — закрепить договорённости на бумаге: так они защищают обе стороны.",
                        "Жақсы бастама. Ең бастысы — келісімдерді қағазға түсіру: сонда олар екі тарапты да қорғайды.")],
 }
-GATED = ("Это похоже на цитату из закона — разберу, что она значит на практике.",
+GATED = ("Похоже на цитату из закона — разберу, что она значит на практике.",
          "Бұл заңнан алынған дәйексөзге ұқсайды — оның іс жүзінде нені білдіретінін түсіндірейін.")
 # complaint verbs: a calm message with one of these is still a dispute, not a consultation
 _PROBLEM = re.compile(r"(?<!\w)(нагруб|нахамил|оскорб|унизил|обозвал|накричал|уволил|выгнал|угрожа|запугива|названива|списал|"
@@ -722,10 +722,13 @@ SAFETY = ("Если угрожают вашей жизни или здоровь
 
 
 # ---------------------------------------------------------------- tone: the emotion-pragmatic lexicon (build_lexicon.py)
-LEXICON_PATHS = [os.environ.get("EMOTION_LEXICON", ""), os.path.join(os.path.dirname(CODES_DB), "emotion_lexicon.json"),
-                 os.path.join(os.path.dirname(os.path.abspath(__file__)), "emotion_lexicon.json")]
+LEXICON_PATHS = [os.environ.get("EMOTION_LEXICON", ""),                        # an explicit override
+                 os.path.join(os.path.dirname(CODES_DB), "emotion_lexicon.json"),   # data/ next to codes_rk.db (server)
+                 os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "emotion_lexicon.json")]
+# not in git: built on the server by build_lexicon.py; without it the engine falls back to the built-in EMOTIONS regexes
 NEG_TONES = ("fear", "despair", "anger", "confusion")          # order = priority on a tie
 CALM_TONES = ("neutral_consult", "positive_goal")
+INTENSE_AT = {"confusion": 7}                                    # score for intensity 2 (default 4): a question is not a crisis
 
 
 def _load_lexicon():
@@ -789,7 +792,8 @@ def detect_tone(text: str):
         tone, score = "positive_goal", sc["positive_goal"]
     else:
         return "neutral_consult", 0, False
-    return tone, 2 if score >= 4 or (score >= 3 and _ACUTE.search(low)) else 1, False
+    hi = INTENSE_AT.get(tone, 4)
+    return tone, 2 if score >= hi or (score >= hi - 1 and _ACUTE.search(low)) else 1, False
 
 
 def detect_emotion(text: str):
@@ -1175,14 +1179,19 @@ def _answer_topic(st, topic, text, lang) -> dict:
     return _say(st, reply, cards, opts[:5])
 
 
-def _answer_free(st, text, lang) -> dict:
+def _answer_free(st, text, lang, gated: bool = False) -> dict:
     hits = [h for h in search_units(text, None, lang, k=6) if confident(h, text)][:3]   # confidence gate
     if lang == "kz" and len(hits) < 2:
         hits += [h for h in search_units(text, None, "ru", k=4) if confident(h, text)][:3 - len(hits)]
     st["topic"], st["stage"] = None, "free"
     cards = [norm_card(h, "ru" if h["url"].startswith("https://adilet.zan.kz/rus/") else lang) for h in hits]
     st["last_norms"] = cards
-    if cards:
+    if cards and gated:
+        reply = L(lang, *GATED) + " " + L(lang, "Ниже — эта норма с точной цитатой и близкие к ней. Если она касается вашей "
+                                                "ситуации, расскажите, что произошло, — подскажу шаги.",
+                                          "Төменде — осы норма нақты дәйексөзімен және оған жақындары. Егер ол сіздің "
+                                          "жағдайыңызға қатысты болса, не болғанын айтыңыз — қадамдарын көрсетемін.")
+    elif cards:
         reply = L(lang, "Понял вас. Я поискал по шести кодексам — вот нормы, которые ближе всего к вашей ситуации. "
                         "Если расскажете чуть подробнее (кто, что сделал, есть ли документы), подскажу шаги точнее.",
                   "Түсіндім. Алты кодекс бойынша іздедім — жағдайыңызға ең жақын нормалар төменде. Толығырақ айтсаңыз "
@@ -1569,7 +1578,7 @@ def _answer_consult(st, text, intent, subject, lang) -> dict:
 def _triage(st, text, lang) -> dict:
     tone, _inten, gated = detect_tone(text)
     if gated:                                      # a pasted statute: find it, no emotional reaction
-        return _answer_free(st, text, lang)
+        return _answer_free(st, text, lang, gated=True)
     subject = detect(text)
     if tone in CALM_TONES and not detect_act(text) and not _PROBLEM.search(norm_text(text)):
         intent = consult_intent(text)
