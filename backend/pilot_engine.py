@@ -522,8 +522,12 @@ def merge_facts(old: dict, new: dict) -> dict:
 
 
 # soft reset: these substrings anywhere in the message, not only the exact button text
-_RESET = re.compile(r"другая ситуация|другой вопрос|новая ситуация|новая тема|сменить тему|не про товар|не продав|\bсброс|"
-                    r"\bзаново\b|в начало|басқа жағдай|басқа сұрақ|жаңа сұрақ|жаңа тақырып|басынан", re.I)
+#   only explicit topic-change markers: a bare «другой» («другой врач», «соседка — другой человек») is not a reset
+_RESET = re.compile(r"(?<!\w)(другая ситуация|другой вопрос|новая ситуация|новая тема|сменить тему|не про товар|не продав|сброс|"
+                    r"заново|в начало|басқа жағдай|басқа сұрақ|жаңа сұрақ|жаңа тақырып|басынан)", re.I)
+# inside a case: «один оскорбил, а другая — другой человек» = several actors in the same episode, not a new one
+_DIFF_PERSON = re.compile(r"друг(ой|ая|ие) (человек|люди|лицо|сотрудни|работни)|(это|там) (был|была|были) друг|разные люди|"
+                          r"не (он|она|тот|та) же|басқа адам|басқа кісі|әр түрлі адам", re.I)
 _EXIT = re.compile(r"^\s*(выход|стоп|назад|шығу|артқа)\s*[.!]?\s*$", re.I)
 _RESTART = re.compile(r"^\s*(заново|сначала|новое дело|басынан|жаңа іс)\s*[.!]?\s*$", re.I)
 _NO = re.compile(r"^\s*(нет|пока нет|не надо|не нужно|жоқ|әзірге жоқ|керек емес)\b", re.I)
@@ -1563,6 +1567,21 @@ def _first_step(st, lang):
             _offer_opts(offers[:1], lang) + [nxt] + _offer_opts(["other"], lang))
 
 
+def _answer_diff_persons(st, text, lang) -> dict:
+    """«один оскорбил, а другая — другой человек»: same episode; each person answers for their own acts."""
+    st["facts"] = merge_facts(st.get("facts"), extract_facts(text, lang))
+    label = (_active(st) or {}).get("label") or episode_label({k: st.get(sk) for k, sk in EP_KEYS.items()}, lang)
+    first, opts = _first_step(st, lang)
+    reply = L(lang, f"Понял: действовали разные люди — остаёмся в вопросе «{label}». Ответственность индивидуальная: каждый "
+                    "отвечает только за свои действия, поэтому заявление подаётся на каждого отдельно — что именно сделал(а) "
+                    "каждый, когда и кто это видел. Можно в одном обращении, но по каждому отдельным пунктом.",
+              f"Түсіндім: әр түрлі адамдар әрекет етті — «{label}» сұрағында қаламыз. Жауапкершілік жеке: әркім тек өз "
+              "әрекеті үшін жауап береді, сондықтан өтініш әрқайсысына жеке беріледі — кім нақты не істеді, қашан және "
+              "оны кім көрді. Бір өтініште болуы мүмкін, бірақ әрқайсысы бойынша жеке тармақпен.")
+    reply += "\n\n" + L(lang, "Следующий шаг — ", "Келесі қадам — ") + first
+    return _say(st, reply, None, opts)
+
+
 def _answer_support(st, text, lang) -> dict:
     """Stay in the active case: support like a person, recall where we are, one simplest step. No FTS, no reset."""
     tone, inten, _gated = detect_tone(text)
@@ -1690,6 +1709,14 @@ def _bridge_cards(bridge, text, lang):
     return out
 
 
+def _off_domain(hit, subject, action) -> bool:
+    """Medicine + insult / violence: no GK inheritance / private international law (art. 1038–1124, e.g. ҚР АК 1052)."""
+    if subject != "medical" or action not in ("insult", "violence") or hit.get("code") != "gk":
+        return False
+    m = re.match(r"\d+", str(hit.get("num") or ""))
+    return bool(m) and 1038 <= int(m.group()) <= 1124
+
+
 def _fill_slots(st, text, lang, subject=None):
     st["subject"] = subject or st.get("subject")
     st["action"] = detect_act(text) or st.get("action")
@@ -1713,6 +1740,8 @@ def _answer_universal(st, text, subject, lang) -> dict:
     for h in search_units(text, None, lang, k=6):
         if len(hits) >= 3:
             break
+        if _off_domain(h, st["subject"], st["action"]):
+            continue
         if h["article_url"] not in seen and confident(h, text, 2 if bridge else 1):   # extras next to a bridge: stricter
             seen.add(h["article_url"])
             hits.append(h)
@@ -1966,6 +1995,10 @@ def _step(st: dict, text: str, lang: str = None) -> dict:
         res = _recall(st, t, lang)
         if res:
             return res
+
+    # several actors in one incident: stay in the episode, liability is individual
+    if st.get("mode") != "appk" and _has_case(st) and _DIFF_PERSON.search(t) and not _RESET.search(t):
+        return _answer_diff_persons(st, t, lang)
 
     # 1) soft reset: «это другая ситуация», «новая тема», «не продавец», «заново», «басқа жағдай» … anywhere in the text
     if _RESET.search(t) or _EXIT.match(t) or _RESTART.match(t) or offer_by_text(t, lang) == "other":
