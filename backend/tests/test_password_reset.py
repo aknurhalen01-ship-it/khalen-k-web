@@ -4,10 +4,12 @@
  1. e-mail: link #reset=<token> -> /check does not consume it -> /confirm -> the old password fails, the old session
     ends, the new password signs in; the same link never works twice
  2. Telegram: /start reset and /reset -> the link in the chat (user's language, no preview) -> new password
- 3. cooldown: a repeat within 15 minutes -> 429 reset_cooldown + retry_after + Retry-After, the SAME for an unknown
-    address; free again after 15 minutes; in the bot too; one cooldown per account for both channels
+ 3. cooldown: ONLY after a letter really went out: a repeat within 15 minutes -> 429 reset_cooldown + retry_after +
+    Retry-After; free again after 15 minutes; in the bot too; one cooldown per account for both channels.
+    An unknown address -> 404 reset_not_found (KZ / RU / EN), no letter and NO cooldown (a typo costs no wait)
  4. link lifetime: invalid after 15 minutes; a forged / empty token -> the same 400 reset_link_bad
- 5. the administrator «khalen» and Google-only accounts: the same answer as an unknown address, no link anywhere
+ 5. the administrator «khalen» and Google-only accounts: 404 reset_not_found like an unknown address, no link anywhere,
+    no cooldown
  6. account integrity: until /confirm the users row is not touched — the old password and session keep working
  7. Zero-PII: no address / chat id / token in clear in the DB, no address / token in the server output
  8. a weak new password -> 400, the link stays valid
@@ -234,10 +236,18 @@ check("cooldown: retry_after in 1..900 and the Retry-After header",
       0 < data["retry_after"] <= 900 and LAST_HEADERS.get("retry-after") == str(data["retry_after"]), (data, LAST_HEADERS))
 check("cooldown: the message shows the time as mm:ss", re.search(r"\d\d:\d\d", data["detail"]), data)
 check("cooldown: no e-mail was sent", MAILS == [])
+n_cool = len(cooldowns())
+check("cooldown: a sent letter started exactly two cooldowns (this e-mail + this account)", n_cool == 2, cooldowns())
 r1 = request_email("nobody@example.com")
 r2 = request_email("nobody@example.com")
-check("cooldown: an UNKNOWN address gets the same 200 and then the same 429",
-      r1[:2] == (200, SENT) and r2[0] == 429 and r2[1]["code"] == "reset_cooldown" and MAILS == [], (r1, r2))
+check("not found: an UNKNOWN address -> 404 reset_not_found, every time (no 429)",
+      r1[0] == r2[0] == 404 and r1[1].get("code") == r2[1].get("code") == "reset_not_found", (r1, r2))
+check("not found: no letter and NO cooldown for an unknown address", MAILS == [] and len(cooldowns()) == n_cool, cooldowns())
+for lang, word in (("ru", "Аккаунт с таким подтверждённым e-mail не найден"), ("kk", "аккаунт табылмады"),
+                   ("en", "No account with this confirmed e-mail was found")):
+    st, data, _ = call("POST", "/api/password/reset/email", {"email": "typo@example.com"}, headers=[("x-lang", lang)])
+    check(f"not found ({lang}): the localised message, mentions Google", st == 404 and word in data["detail"]
+          and "Google" in data["detail"], (st, data))
 end_cooldowns()
 st, data, _ = request_email("alice@example.com")
 check("cooldown: after 15 minutes a new link can be sent", st == 200 and len(MAILS) == 1 and mail_token(), (st, data))
@@ -303,7 +313,7 @@ with app.db() as c:                       # ... then bob switches his confirmed 
               (app.contact_hash("email", "bob@example.com"), uid_tg))
 st, data, _ = request_email("bob@example.com")
 check("cooldown: the account cooldown is shared by both channels (no e-mail right after a Telegram link)",
-      st == 200 and data == SENT and MAILS == [], (st, data, MAILS))
+      st == 429 and data.get("code") == "reset_cooldown" and 0 < data["retry_after"] <= 900 and MAILS == [], (st, data, MAILS))
 
 # ================================================================ 5. administrator and Google-only accounts
 ADMIN_PW = "Admin-pass-123"
@@ -312,7 +322,10 @@ admin_before = user_row(admin_id)
 r_admin = request_email("owner@example.com")
 mails_admin = list(MAILS)
 r_unknown = request_email("nobody2@example.com")
-check("admin: the same answer as an unknown address", r_admin[:2] == r_unknown[:2] == (200, SENT), (r_admin, r_unknown))
+check("admin: 404 reset_not_found like an unknown address", r_admin[0] == r_unknown[0] == 404
+      and r_admin[1].get("code") == r_unknown[1].get("code") == "reset_not_found", (r_admin, r_unknown))
+check("admin: no cooldown for the administrator's e-mail",
+      app._cooldown_key("email", app.contact_hash("email", "owner@example.com")) not in [c["key_hash"] for c in cooldowns()])
 check("admin: no e-mail, no link for the administrator", mails_admin == [] and all(l["user_id"] != admin_id for l in links()))
 with app.db() as c:            # even a link forced into the DB for the admin is refused
     forged = "F" * 43
@@ -332,7 +345,9 @@ with app.db() as c:
                     "contact_verified, verified_channel, verified_hash) VALUES ('gina','gina','google:x',0,?,?,1,'email',?)",
                     (app._today(), app._iso(app._utcnow()), app.contact_hash("email", "gina@example.com"))).lastrowid
 st, data, _ = request_email("gina@example.com")
-check("google-only account: the same answer, no e-mail", st == 200 and data == SENT and MAILS == [])
+check("google-only account: 404 reset_not_found, no e-mail, no cooldown", st == 404 and data.get("code") == "reset_not_found"
+      and MAILS == [] and app._cooldown_key("email", app.contact_hash("email", "gina@example.com"))
+      not in [c["key_hash"] for c in cooldowns()], (st, data))
 with app.db() as c:
     c.execute("UPDATE users SET verified_channel = 'telegram', verified_hash = ? WHERE id = ?", (app.contact_hash("telegram", "888"), gid))
 text, _ = bot(888, "/reset", "en")

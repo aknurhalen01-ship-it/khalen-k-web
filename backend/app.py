@@ -1339,8 +1339,11 @@ def _banned_target(conn: sqlite3.Connection, channel: str, chash: str):
 
 @app.post("/api/password/reset/email")
 async def password_reset_email(body: ResetEmailIn, background: BackgroundTasks):
-    """Step 1 (e-mail): {"sent": true, "retry_after": 900} for ANY well-formed address; a repeat within 15 minutes
-    -> 429 reset_cooldown + retry_after, also for ANY address (no hint whether an account exists)."""
+    """Step 1 (e-mail). Found account (confirmed e-mail, password sign-in, not the administrator) -> the letter goes
+    out (a reset link, or the plain-text ban notice for a blocked account), the 15-minute cooldown starts for this
+    e-mail and this account, {"sent": true, "retry_after": 900}. Not found (unknown e-mail, Google-only, the
+    administrator) -> 404 reset_not_found, NO letter and NO cooldown (a typo does not cost 15 minutes); guessing is
+    held back by the nginx khalen_auth zone. A repeat within 15 minutes -> 429 reset_cooldown + retry_after."""
     email = body.email.strip().lower()           # normalised BEFORE hashing, as at sign-up
     if not EMAIL_RE.fullmatch(email):
         raise HTTPException(400, tr("sos_email"))
@@ -1349,36 +1352,46 @@ async def password_reset_email(body: ResetEmailIn, background: BackgroundTasks):
     chash = contact_hash("email", email)
     ckey = _cooldown_key("email", chash)
 
-    def claim():
+    def find():
         with db() as conn:
             _reset_cleanup(conn)
-            return 0 if _claim_cooldown(conn, ckey) else _cooldown_left(conn, ckey)
+            left = _cooldown_left(conn, ckey)
+            if left:
+                return "wait", left
+            user, kind = _reset_target(conn, "email", chash), "link"
+            if user is None:                     # a blocked account: a notice with the reason instead of a link
+                user, kind = _banned_target(conn, "email", chash), "ban"
+            if user is None:
+                return "none", None
+            left = _cooldown_left(conn, _cooldown_key("user", user["id"]))     # shared with the Telegram channel
+            return ("wait", left) if left else (kind, user)
 
-    left = await run_in_threadpool(claim)
-    if left:
+    state, found = await run_in_threadpool(find)
+    if state == "wait":
         del email
-        return _cooldown_response(left)
+        return _cooldown_response(found)
+    if state == "none":                          # no letter, no cooldown
+        del email
+        raise CodedError(404, "reset_not_found", tr("reset_not_found"))
     if not await run_in_threadpool(mail_allowed, email):          # second fence: <= 3 e-mails per address / 10 min
         del email
         raise HTTPException(429, tr("verify_limit"))
 
-    def prepare():
-        with db() as conn:
-            user = _reset_target(conn, "email", chash)
-            if user is None:
-                # a blocked account: no link — a plain-text notice with the reason instead (same answer on the site)
-                banned = _banned_target(conn, "email", chash)
-                if banned is None or not _claim_cooldown(conn, _cooldown_key("user", banned["id"])):
-                    return None
-                return "ban", banned["ban_reason"] or "—"
-            if not _claim_cooldown(conn, _cooldown_key("user", user["id"])):
-                return None
-            return "link", _new_reset_link(conn, user["id"], "email")
+    def claim():
+        with db() as conn:                       # atomic: of two parallel requests only one sends a letter
+            ukey = _cooldown_key("user", found["id"])
+            if not _claim_cooldown(conn, ckey) or not _claim_cooldown(conn, ukey):
+                return "wait", max(1, _cooldown_left(conn, ckey, ukey))
+            if state == "ban":
+                return "ban", found["ban_reason"] or "—"
+            return "link", _new_reset_link(conn, found["id"], "email")
 
-    job = await run_in_threadpool(prepare)
-    if job is not None:                          # sent after the answer: the same timing for a found / unknown address
-        background.add_task(_send_reset_mail if job[0] == "link" else _send_ban_mail, email, job[1])
-    del email, job
+    kind, value = await run_in_threadpool(claim)
+    if kind == "wait":
+        del email
+        return _cooldown_response(value)
+    background.add_task(_send_reset_mail if kind == "link" else _send_ban_mail, email, value)   # after the answer
+    del email, value
     return {"sent": True, "retry_after": int(RESET_COOLDOWN.total_seconds())}
 
 

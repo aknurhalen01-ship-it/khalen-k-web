@@ -7,7 +7,7 @@ Real ASGI app, throw-away DB, Resend + Telegram mocked: python test_admin_ban.py
     date in the UI language (KZ / RU / EN), no cookie
  4. Google sign-in: a blocked account -> redirect auth=google_banned, no session, no reason in the URL
  5. «khalen» and self-blocking -> 403 ban_protected (by the admin flag and by the login)
- 6. password recovery: e-mail -> the same neutral answer and cooldown on the site, a plain-text ban_email with the
+ 6. password recovery: e-mail -> the same 200 and cooldown as a normal account on the site, a plain-text ban_email with the
     reason and the appeal link instead of a reset link (the address is not stored); a link issued before the ban is
     deleted; the bot /reset -> the reason and the appeal contact, no link
  7. a session that survived somehow -> 403 account_banned on the feed, SOS, the chat, the AI analyzer, /api/me
@@ -268,9 +268,11 @@ st, data, _ = call("POST", "/api/password/reset/email", {"email": "bob@example.c
 ban_mails = list(MAILS)
 MAILS.clear()
 st2, data2, _ = call("POST", "/api/password/reset/email", {"email": "unknown-x@example.com"})
-check("recovery: a blocked e-mail gets the same neutral answer as an unknown one (and the same cooldown)",
-      (st, data) == (st2, data2) == (200, {"sent": True, "retry_after": 900}), (st, data, st2, data2))
-check("recovery: an unknown e-mail gets no letter", MAILS == [])
+check("recovery: a blocked e-mail gets the same 200 + cooldown as a normal account (the site does not reveal the ban)",
+      (st, data) == (200, {"sent": True, "retry_after": 900})
+      and call("POST", "/api/password/reset/email", {"email": "bob@example.com"})[1].get("code") == "reset_cooldown", (st, data))
+check("recovery: an unknown e-mail -> 404 reset_not_found, no letter", st2 == 404 and data2.get("code") == "reset_not_found"
+      and MAILS == [], (st2, data2))
 with app.db() as c:
     check("recovery: no link for the blocked account", c.execute(
         "SELECT COUNT(*) FROM password_reset_links WHERE user_id = ?", (bob,)).fetchone()[0] == 0)

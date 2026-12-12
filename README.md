@@ -58,7 +58,7 @@ $s=(Invoke-RestMethod https://khalen-k.com/api/status).attestation; $c=$s.commit
 - Строгий CSP (`script-src 'self'`, без inline-скриптов), rate-limiting в nginx, админ-API только для администратора.
 - **Восстановление пароля без хранения контактов:** по e-mail или Telegram, подтверждённому при регистрации, — сервер
   сверяет только `HMAC-SHA256` контакта и присылает одноразовую ссылку (15 минут; повторно — не раньше чем через
-  15 минут, сайт показывает таймер). Ссылка открывает форму нового пароля сразу; токен в ссылке стоит после `#`, на
+  15 минут после отправки, сайт показывает таймер; если аккаунт с таким e-mail не найден — сразу сообщение, без письма и без ожидания). Ссылка открывает форму нового пароля сразу; токен в ссылке стоит после `#`, на
   сервер и в Referer не уходит, в БД — только его HMAC. До смены пароля аккаунт не меняется; после неё все прежние
   сеансы завершаются. Администратор и аккаунты Google так не восстанавливаются.
 - **Блокировка аккаунтов без удаления данных:** администратор в окне «Управление аккаунтами» (серверная пагинация,
@@ -171,7 +171,7 @@ Maintenance mode is the `sleep_mode` flag (currently off).
 - Strict CSP (`script-src 'self'`, no inline scripts), nginx rate limiting, admin API for the administrator only.
 - **Password recovery without storing contacts:** by the e-mail or Telegram confirmed at sign-up — the server compares
   only the `HMAC-SHA256` of the contact and sends a one-time link (15 minutes; a new one no sooner than 15 minutes
-  later, the site shows a countdown). The link opens the new-password form at once; its token sits after `#`, never
+  after a sending, the site shows a countdown; if no account has the e-mail — an immediate message, no e-mail, no wait). The link opens the new-password form at once; its token sits after `#`, never
   reaches the server or a Referer, the DB keeps only its HMAC. Until the password change the account is not changed;
   after it every earlier session ends. The administrator and Google accounts cannot be recovered this way.
 - **Blocking accounts without deleting data:** in the «Manage accounts» window (server-side pages, search, filter) the
