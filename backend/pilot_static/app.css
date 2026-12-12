@@ -63,7 +63,7 @@ button { font: inherit; color: inherit; }
 .langs button { border: 0; background: none; padding: 3px 10px; border-radius: 999px; font-size: 12px; cursor: pointer; color: var(--muted); }
 .langs button[aria-pressed="true"] { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
 .scroll { flex: 1; overflow-y: auto; }
-.wrap { max-width: 980px; width: 100%; margin: 0; padding: 8px 24px 24px 32px; }   /* next to the sidebar, not centred */
+.wrap { width: 100%; max-width: 100%; margin: 0; padding: 8px 32px 24px; box-sizing: border-box; }   /* the whole work area */
 
 /* empty state */
 .welcome { min-height: 55vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
@@ -81,6 +81,9 @@ button { font: inherit; color: inherit; }
 .msg.u { justify-content: flex-end; }
 .msg.u .body { max-width: 78%; background: var(--ubg); color: var(--ufg); padding: 10px 16px; border-radius: 20px; }
 .msg.a .body { flex: 1; min-width: 0; }
+.msg.a .txt { max-width: 76ch; }               /* comfortable line length for the answer text */
+.log .msg, .log .msg + .msg { border: 0; }
+.log hr { display: none; }
 .txt { white-space: pre-wrap; overflow-wrap: anywhere; }
 .txt.long { max-height: 14em; overflow-y: auto; }
 .ava { flex: none; align-self: flex-start; margin-top: 2px; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700;
@@ -125,15 +128,15 @@ mark { background: var(--mark); color: var(--mark-fg); border-bottom: 1px solid 
 .chip:hover { background: var(--soft); }
 
 /* composer */
-.dock { max-width: 980px; padding: 0 24px 14px 32px; }
-.composer { max-width: 924px; width: 100%; margin: 0; display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 18px;
+.dock { width: 100%; max-width: 100%; padding: 0 32px 14px; box-sizing: border-box; }
+.composer { max-width: 100%; width: 100%; margin: 0; box-sizing: border-box; display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 18px;
   background: var(--card); border: 1px solid var(--line); border-radius: 24px; box-shadow: var(--shadow); }
 .composer textarea { flex: 1; resize: none; border: 0; outline: none; background: transparent; color: var(--fg); font: inherit;
   padding: 8px 0; max-height: 200px; line-height: 1.5; }
 .sendbtn { flex: none; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--fg); color: var(--bg);
   font-size: 18px; font-weight: 700; cursor: pointer; }
 .sendbtn:disabled { opacity: .35; cursor: default; }
-.status { max-width: 924px; margin: 6px 0 0; text-align: center; font-size: 12px; color: var(--muted); min-height: 1em; }
+.status { max-width: 100%; margin: 6px 0 0; text-align: center; font-size: 12px; color: var(--muted); min-height: 1em; }
 
 @media (max-width: 820px) {
   .only-mobile { display: inline-flex; }
