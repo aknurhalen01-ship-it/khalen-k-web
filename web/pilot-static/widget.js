@@ -2,23 +2,23 @@
 // localStorage session as /pilot-agent (pilot.sid / pilot.key). No inline code (strict CSP), no innerHTML for data.
 (function () {
   "use strict";
-  var LS_SID = "pilot.sid", LS_KEY = "pilot.key", LS_OPEN = "pilot.widget.open";
+  var LS_SID = "pilot.sid", LS_KEY = "pilot.key", LS_OPEN = "pilot.widget.open", LS_LIST = "pilot.sessions";
   var T = {
     ru: { pill: "Поговорить с нейросетью", online: "Online", full: "Во весь экран ↗", close: "Свернуть", ph: "Опишите ситуацию…",
           send: "Отправить", think: "Обдумываю…", err: "Не удалось отправить. Попробуйте ещё раз.", open: "Әділет ↗",
           mismatch: "Сессия открыта в другом браузере. Начать новую?", hello: "Здравствуйте! Расскажите, что случилось.",
-          bTitle: "Поговорить с нейросетью, разработанной Khalen", bOpen: "Открыть чат",
-          bSub: "Без LLM и облачных серверов · Символьный ИИ · 6 свежих кодексов РК (Әділет) · Zero-Knowledge" },
+          bTitle: "Поговорить с нейросетью, разработанной Khalen", bOpen: "Открыть чат", name: "Khalen AI · Нейросеть",
+          newchat: "+ Новый чат", bSub: "Правовой и аналитический ассистент · 6 кодексов РК · Конфиденциально" },
     kz: { pill: "Нейрожеліден сұрау", online: "Online", full: "Толық экран ↗", close: "Жию", ph: "Жағдайды сипаттаңыз…",
           send: "Жіберу", think: "Ойланып жатырмын…", err: "Жіберілмеді. Қайталап көріңіз.", open: "Әділет ↗",
           mismatch: "Сессия басқа браузерде ашық. Жаңасын бастау керек пе?", hello: "Сәлеметсіз бе! Не болғанын айтыңыз.",
-          bTitle: "Khalen әзірлеген нейрожелімен сөйлесу", bOpen: "Чатты ашу",
-          bSub: "LLM мен бұлттық серверлерсіз · Символдық ЖИ · ҚР-ның 6 жаңа кодексі (Әділет) · Zero-Knowledge" },
+          bTitle: "Khalen әзірлеген нейрожелімен сөйлесу", bOpen: "Чатты ашу", name: "Khalen AI · Нейрожелі",
+          newchat: "+ Жаңа чат", bSub: "Құқықтық және талдамалық көмекші · ҚР 6 кодексі · Құпия" },
     en: { pill: "Talk to the AI", online: "Online", full: "Full screen ↗", close: "Minimize", ph: "Describe your situation…",
           send: "Send", think: "Thinking…", err: "Could not send. Please try again.", open: "Adilet ↗",
           mismatch: "The session is open in another browser. Start a new one?", hello: "Hello! Tell me what happened.",
-          bTitle: "Talk to AI developed by Khalen", bOpen: "Open chat",
-          bSub: "No LLM, no cloud servers · Symbolic AI · 6 up-to-date codes of Kazakhstan (Adilet) · Zero-Knowledge" }
+          bTitle: "Talk to AI developed by Khalen", bOpen: "Open chat", name: "Khalen AI · Neural Network",
+          newchat: "+ New chat", bSub: "Legal and analytical assistant · 6 codes of Kazakhstan · Confidential" }
   };
   var busy = false, root, pill, panel, log, opts, input, loaded = false;
 
@@ -52,6 +52,27 @@
     return a;
   }
 
+  function newKey() { var b = new Uint8Array(32); crypto.getRandomValues(b); return b64u(b); }
+  function remember(sid, k, h) {        // the same chat list as /pilot-agent (a chat is listed once it has a user message)
+    var l; try { l = JSON.parse(localStorage.getItem(LS_LIST) || "[]"); } catch (e) { l = []; }
+    if (!Array.isArray(l)) l = [];
+    var title = "", cur = null;
+    (h || []).some(function (m) { if (m.r === "u" && m.t) { title = m.t.replace(/\s+/g, " ").trim(); return true; } return false; });
+    if (title.length > 38) title = title.slice(0, 38).trim() + "…";
+    l.forEach(function (x) { if (x && x.sid === sid) cur = x; });
+    if (!cur && !title) return;
+    if (!cur) { cur = { id: sid, sid: sid, session_key: k, title: title }; l.unshift(cur); }
+    cur.session_key = k; cur.title = cur.title || title; cur.updated_at = Date.now();
+    l.sort(function (a, b) { return ((b && b.updated_at) || 0) - ((a && a.updated_at) || 0); });
+    localStorage.setItem(LS_LIST, JSON.stringify(l.slice(0, 50)));
+  }
+  function newChat() {
+    if (busy) return;
+    localStorage.setItem(LS_KEY, newKey()); localStorage.removeItem(LS_SID);
+    input.value = ""; send("");
+    input.focus();
+  }
+
   function card(c) {
     var box = el("div", "kw-card");
     if (c.type === "norm" && c.quote) {
@@ -73,11 +94,14 @@
 
   function render(history) {
     log.textContent = "";
-    var h = history || [];
-    if (!h.length) log.appendChild(el("div", "kw-msg a", t("hello")));
-    h.forEach(function (m) {
+    var h = history || [], first = -1;
+    h.some(function (m, i) { if (m.r === "u") { first = i; return true; } return false; });
+    if (first < 0) log.appendChild(el("div", "kw-msg a", t("hello")));   // the engine's service greeting is not shown
+    h.forEach(function (m, i) {
+      if (first < 0 || i < first) return;
       var b = el("div", "kw-msg " + (m.r === "u" ? "u" : "a"));
-      b.appendChild(el("div", null, m.t));
+      if (m.r !== "u") b.appendChild(el("span", "kw-ava", "K"));
+      b.appendChild(el("div", "kw-txt", m.t));
       if (m.c && m.c.length) m.c.forEach(function (c) { b.appendChild(card(c)); });
       log.appendChild(b);
     });
@@ -113,7 +137,8 @@
       log.appendChild(th); log.scrollTop = log.scrollHeight; renderOptions([]);
     }
     var wait = new Promise(function (res) { setTimeout(res, text ? 1500 : 0); });
-    var req = post({ sid: localStorage.getItem(LS_SID), key: key(), message: text || "", lang: apiLang() });
+    var k = key();
+    var req = post({ sid: localStorage.getItem(LS_SID), key: k, message: text || "", lang: apiLang() });
     Promise.all([req, wait]).then(function (r) { return r[0]; }).then(function (j) {
       busy = false;
       if (th && th.parentNode) th.parentNode.removeChild(th);
@@ -123,8 +148,9 @@
       }
       if (j._status !== 200) { log.appendChild(el("div", "kw-msg a kw-err", t("err"))); return; }
       localStorage.setItem(LS_SID, j.sid);
-      if (j.key) localStorage.setItem(LS_KEY, j.key);
-      if (text) input.value = "";
+      if (j.key) { localStorage.setItem(LS_KEY, j.key); k = j.key; }
+      if (text) { input.value = ""; grow(); }
+      remember(j.sid, k, j.history);
       loaded = true;
       render(j.history);
     }).catch(function () {
@@ -134,13 +160,15 @@
     });
   }
 
+  function grow() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 120) + "px"; }
   function dot() { var s = el("span", "kw-dot"); s.setAttribute("aria-hidden", "true"); return s; }
 
   function applyLang() {
     pill.querySelector(".kw-pill-text").textContent = t("pill");
     pill.setAttribute("aria-label", t("online") + " · " + t("pill"));
-    panel.querySelector(".kw-title").textContent = t("online") + " · " + t("pill");
-    panel.querySelector(".kw-full").textContent = t("full");
+    var tt = panel.querySelector(".kw-title"); tt.textContent = "Khalen AI"; tt.title = t("name");
+    panel.querySelector(".kw-new").textContent = t("newchat");
+    var fl = panel.querySelector(".kw-full"); fl.textContent = "↗"; fl.title = t("full"); fl.setAttribute("aria-label", t("full"));
     var x = panel.querySelector(".kw-x"); x.setAttribute("aria-label", t("close")); x.title = t("close");
     input.placeholder = t("ph");
     panel.querySelector(".kw-send").setAttribute("aria-label", t("send"));
@@ -156,7 +184,7 @@
     try { localStorage.setItem(LS_OPEN, open ? "1" : "0"); } catch (e) { /* private mode */ }
     if (open) {
       if (!loaded) send("");             // fetch the shared history once
-      setTimeout(function () { input.focus(); }, 50);
+      setTimeout(function () { grow(); input.focus(); }, 50);
     }
   }
 
@@ -169,7 +197,8 @@
 
     panel = el("section", "kw-panel"); panel.id = "kw-panel"; panel.hidden = true; panel.setAttribute("role", "dialog");
     var head = el("header", "kw-head");
-    head.appendChild(dot()); head.appendChild(el("span", "kw-title"));
+    head.appendChild(dot()); head.appendChild(el("span", "kw-online", "Online")); head.appendChild(el("span", "kw-title"));
+    var nb = el("button", "kw-new"); nb.type = "button"; nb.addEventListener("click", newChat); head.appendChild(nb);
     var full = el("a", "kw-full"); full.href = "/pilot-agent"; head.appendChild(full);
     var x = el("button", "kw-x", "✕"); x.type = "button"; x.addEventListener("click", function () { setOpen(false); pill.focus(); });
     head.appendChild(x);
@@ -177,9 +206,10 @@
     opts = el("div", "kw-opts");
     var form = el("form", "kw-form");
     input = el("textarea", "kw-in"); input.rows = 1; input.maxLength = 4000;
-    var sb = el("button", "kw-send", "➤"); sb.type = "submit";
+    var sb = el("button", "kw-send", "↑"); sb.type = "submit";
     form.appendChild(input); form.appendChild(sb);
     form.addEventListener("submit", function (e) { e.preventDefault(); var v = input.value.trim(); if (v) send(v); });
+    input.addEventListener("input", grow);
     input.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit ? form.requestSubmit() : sb.click(); }
     });

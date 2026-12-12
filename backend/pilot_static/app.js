@@ -1,41 +1,57 @@
-// /pilot-agent: chat with the offline APPK assistant. No inline code (strict CSP), no innerHTML for data.
+// /pilot-agent: Khalen AI chat. Several chats in this browser (pilot.sessions), the active pair stays in pilot.sid / pilot.key
+// (shared with the floating widget on the main page). No inline code (strict CSP), no innerHTML for data.
 (function () {
   "use strict";
-  var LS_SID = "pilot.sid", LS_KEY = "pilot.key", LS_LANG = "pilot.lang";
+  var LS_SID = "pilot.sid", LS_KEY = "pilot.key", LS_LANG = "pilot.lang", LS_LIST = "pilot.sessions";
   var T = {
-    ru: { tag: "6 кодексов РК (Әділет) · без ИИ", title: "Законодательный SOS",
-      lead: "Расскажите, что случилось, — подскажу шаги и покажу точные нормы АППК, ГК, КоАП, Трудового кодекса, Кодекса о браке и семье и УК прямо из базы Әділет. Без ИИ и внешних сервисов. Не юридическая консультация.",
-      privacy: "Личные данные скрываются до сохранения. История хранится бессрочно в зашифрованном виде; ключ есть только в этом браузере — без него запись не прочитать никому, включая сервер. Очистите данные браузера — история станет недоступна.",
-      label: "Сообщение", ph: "Например: продавец нагрубил при возврате товара", send: "Отправить", clear: "Очистить историю",
-      sending: "Обрабатываю…", cleared: "История удалена.", confirm: "Удалить всю историю этого диалога с сервера? Отменить нельзя.",
-      mismatch: "Ключ в этом браузере не подходит к сохранённой сессии. Начать новую?", err: "Ошибка: ", pii: "скрыто личных данных: ",
+    ru: { name: "Khalen AI · Нейросеть", hello: "Чем я могу помочь?", newchat: "+ Новый чат", recent: "Недавние",
+      untitled: "Новый чат", del: "Удалить чат", menu: "Меню",
+      privacy: "Khalen AI может ошибаться — сверяйте нормы по ссылке на Әділет. Не юридическая консультация. История зашифрована, ключ — только в этом браузере.",
+      starters: ["Продавец нагрубил при возврате товара", "В акимате отказали устно", "Задерживают зарплату на работе",
+                 "Как правильно оформить расписку"],
+      label: "Сообщение", ph: "Опишите ситуацию…", send: "Отправить",
+      sending: "Секунду…", confirm: "Удалить этот чат? Отменить нельзя.",
+      mismatch: "Ключ в этом браузере не подходит к сохранённому чату. Начать новый?", err: "Ошибка: ", pii: "скрыто личных данных: ",
       copy: "Копировать", copied: "Скопировано", draft: "Черновик документа", art: "ст.", open: "Текст на adilet.zan.kz",
       highlight: "Открыть и подсветить в Әділет ↗", article: "Вся статья",
-      think: ["Разбираю детали ситуации…", "Проверяю нормы по 6 кодексам РК (Әділет)…", "Собираю план действий…"] },
-    kz: { tag: "ҚР 6 кодексі (Әділет) · ЖИ-сыз", title: "Заң SOS",
-      lead: "Не болғанын айтыңыз — қадамдарды ұсынып, Әділет базасынан ӘРПК, АК, ӘҚБтК, Еңбек кодексі, Неке және отбасы кодексі мен ҚК нақты нормаларын көрсетемін. ЖИ-сыз және сыртқы сервистерсіз. Заң кеңесі емес.",
-      privacy: "Жеке деректер сақталар алдында жасырылады. Тарих шифрланған түрде мерзімсіз сақталады; кілт тек осы браузерде — онсыз жазбаны ешкім, сервер де оқи алмайды. Браузер деректерін тазаласаңыз, тарих қолжетімсіз болады.",
-      label: "Хабарлама", ph: "Мысалы: сатушы тауарды қайтарғанда дөрекілік көрсетті", send: "Жіберу", clear: "Тарихты тазалау",
-      sending: "Өңделуде…", cleared: "Тарих жойылды.", confirm: "Осы диалогтың бүкіл тарихын серверден жою керек пе? Қайтару мүмкін емес.",
-      mismatch: "Осы браузердегі кілт сақталған сессияға сәйкес келмейді. Жаңасын бастау керек пе?", err: "Қате: ", pii: "жасырылған жеке деректер: ",
+      think: ["Разбираю детали ситуации…", "Проверяю нормы 6 кодексов РК (Әділет)…", "Собираю план действий…"] },
+    kz: { name: "Khalen AI · Нейрожелі", hello: "Қандай көмек қажет?", newchat: "+ Жаңа чат", recent: "Соңғылар",
+      untitled: "Жаңа чат", del: "Чатты жою", menu: "Мәзір",
+      privacy: "Khalen AI қателесуі мүмкін — нормаларды Әділет сілтемесі арқылы тексеріңіз. Заң кеңесі емес. Тарих шифрланған, кілт тек осы браузерде.",
+      starters: ["Сатушы тауарды қайтарғанда дөрекілік көрсетті", "Әкімдікте ауызша бас тартты", "Жұмыста жалақыны кешіктіреді",
+                 "Қолхатты қалай дұрыс жазу керек"],
+      label: "Хабарлама", ph: "Жағдайды сипаттаңыз…", send: "Жіберу",
+      sending: "Бір сәт…", confirm: "Осы чатты жою керек пе? Қайтару мүмкін емес.",
+      mismatch: "Осы браузердегі кілт сақталған чатқа сәйкес келмейді. Жаңасын бастау керек пе?", err: "Қате: ", pii: "жасырылған жеке деректер: ",
       copy: "Көшіру", copied: "Көшірілді", draft: "Құжат жобасы", art: "бап", open: "adilet.zan.kz мәтіні",
       highlight: "Әділетте ашып, белгілеу ↗", article: "Бүкіл бап",
-      think: ["Жағдайдың егжей-тегжейін талдаймын…", "ҚР 6 кодексі бойынша нормаларды тексеремін (Әділет)…", "Әрекет жоспарын құрастырамын…"] }
+      think: ["Жағдайдың егжей-тегжейін талдаймын…", "ҚР 6 кодексінің нормаларын тексеремін (Әділет)…", "Әрекет жоспарын құрастырамын…"] },
+    en: { name: "Khalen AI · Neural Network", hello: "How can I help you?", newchat: "+ New chat", recent: "Recent",
+      untitled: "New chat", del: "Delete chat", menu: "Menu",
+      privacy: "Khalen AI can make mistakes — check the norms via the Adilet link. Not legal advice. History is encrypted; the key stays in this browser only.",
+      starters: ["A seller was rude when I returned an item", "The akimat refused me verbally", "My salary is being delayed",
+                 "How to write a loan receipt properly"],
+      label: "Message", ph: "Describe your situation…", send: "Send",
+      sending: "One moment…", confirm: "Delete this chat? This cannot be undone.",
+      mismatch: "The key in this browser does not match the saved chat. Start a new one?", err: "Error: ", pii: "personal data hidden: ",
+      copy: "Copy", copied: "Copied", draft: "Document draft", art: "Art.", open: "Text on adilet.zan.kz",
+      highlight: "Open and highlight on Adilet ↗", article: "Whole article",
+      think: ["Looking into the details…", "Checking the 6 codes of Kazakhstan (Adilet)…", "Putting together an action plan…"] }
   };
-  var lang = localStorage.getItem(LS_LANG) === "kz" ? "kz" : "ru";
-  var busy = false;
+  var saved = localStorage.getItem(LS_LANG);
+  var lang = saved === "kz" || saved === "en" ? saved : "ru";
+  var busy = false, history = [];
   var $ = function (id) { return document.getElementById(id); };
+  function apiLang() { return lang === "kz" ? "kz" : "ru"; }   // the engine answers in RU / KZ
 
   function b64u(bytes) {
     var s = ""; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
     return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
+  function newKey() { var b = new Uint8Array(32); crypto.getRandomValues(b); return b64u(b); }
   function key() {
     var k = localStorage.getItem(LS_KEY);
-    if (!k || !/^[A-Za-z0-9_-]{43}$/.test(k)) {
-      var b = new Uint8Array(32); crypto.getRandomValues(b); k = b64u(b);
-      localStorage.setItem(LS_KEY, k); localStorage.removeItem(LS_SID);
-    }
+    if (!k || !/^[A-Za-z0-9_-]{43}$/.test(k)) { k = newKey(); localStorage.setItem(LS_KEY, k); localStorage.removeItem(LS_SID); }
     return k;
   }
   function el(tag, cls, text) {
@@ -46,21 +62,106 @@
   }
   function safeLink(href, text) {
     var a = el("a", null, text);
-    if (/^https:\/\/adilet\.zan\.kz\//.test(href)) { a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    if (/^https:\/\/adilet\.zan\.kz\//.test(href || "")) { a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; }
     return a;
   }
+
+  // ---------------------------------------------------------------- the list of chats (this browser only)
+  function list() {
+    var first = localStorage.getItem(LS_LIST) === null;
+    var l; try { l = JSON.parse(localStorage.getItem(LS_LIST) || "[]"); } catch (e) { l = []; }
+    l = Array.isArray(l) ? l.filter(function (s) { return s && s.sid && s.session_key; }) : [];
+    var sid = localStorage.getItem(LS_SID), k = localStorage.getItem(LS_KEY);
+    if (first && sid && k) {             // once: the old single session becomes the first chat
+      l.unshift({ id: sid, sid: sid, session_key: k, title: "", updated_at: Date.now() });
+      saveList(l);
+    }
+    return l;
+  }
+  function saveList(l) { localStorage.setItem(LS_LIST, JSON.stringify(l.slice(0, 50))); }
+  function titleFrom(h) {
+    for (var i = 0; i < (h || []).length; i++) {
+      if (h[i].r === "u" && h[i].t) { var s = h[i].t.replace(/\s+/g, " ").trim(); return s.length > 38 ? s.slice(0, 38).trim() + "…" : s; }
+    }
+    return "";
+  }
+  function remember(sid, k, h) {
+    var l = list(), cur = null, title = titleFrom(h);
+    l.forEach(function (s) { if (s.sid === sid) cur = s; });
+    if (!cur && !title) return;          // a new chat is listed once it has a user message
+    if (!cur) { cur = { id: sid, sid: sid, session_key: k }; l.unshift(cur); }
+    cur.session_key = k; cur.title = cur.title || title;
+    if (title) cur.updated_at = cur.updated_at || Date.now();
+    saveList(l);
+  }
+  function touch(sid) {
+    var l = list();
+    l.forEach(function (s) { if (s.sid === sid) s.updated_at = Date.now(); });
+    l.sort(function (a, b) { return (b.updated_at || 0) - (a.updated_at || 0); });
+    saveList(l);
+  }
+  function renderList() {
+    var nav = $("chats"); nav.textContent = "";
+    var active = localStorage.getItem(LS_SID);
+    list().filter(function (s) { return s.title || s.sid === active; }).forEach(function (s) {
+      var row = el("div", "chat" + (s.sid === active ? " on" : ""));
+      var b = el("button", "chat-open", s.title || T[lang].untitled); b.type = "button"; b.title = s.title || "";
+      if (s.sid === active) b.setAttribute("aria-current", "true");
+      b.addEventListener("click", function () { openChat(s); });
+      var d = el("button", "chat-del", "✕"); d.type = "button"; d.setAttribute("aria-label", T[lang].del); d.title = T[lang].del;
+      d.addEventListener("click", function () { delChat(s); });
+      row.appendChild(b); row.appendChild(d); nav.appendChild(row);
+    });
+  }
+  function openChat(s) {
+    if (busy) return;
+    localStorage.setItem(LS_SID, s.sid); localStorage.setItem(LS_KEY, s.session_key);
+    side(false); send("");
+  }
+  function newChat() {
+    if (busy) return;
+    localStorage.setItem(LS_KEY, newKey()); localStorage.removeItem(LS_SID);
+    side(false); render([]); $("msg").value = ""; grow(); send("");
+    $("msg").focus();
+  }
+  function delChat(s) {
+    if (busy || !confirm(T[lang].confirm)) return;
+    var done = function () {
+      saveList(list().filter(function (x) { return x.sid !== s.sid; }));
+      if (localStorage.getItem(LS_SID) === s.sid) newChat(); else renderList();
+    };
+    post("/api/pilot/clear", { sid: s.sid }).then(done, done);
+  }
+  function side(open) {
+    document.body.classList.toggle("side-open", open);
+    $("scrim").hidden = !open;
+    $("menu").setAttribute("aria-expanded", String(open));
+  }
+
+  // ---------------------------------------------------------------- texts
   function applyLang() {
-    document.documentElement.lang = lang === "kz" ? "kk" : "ru";
-    document.querySelectorAll("[data-i]").forEach(function (n) { n.textContent = T[lang][n.getAttribute("data-i")]; });
-    $("msg").placeholder = T[lang].ph;
+    var t = T[lang];
+    document.documentElement.lang = lang === "kz" ? "kk" : lang;
+    document.querySelectorAll("[data-i]").forEach(function (n) { n.textContent = t[n.getAttribute("data-i")]; });
+    $("msg").placeholder = t.ph;
+    $("sendbtn").setAttribute("aria-label", t.send);
+    $("menu").setAttribute("aria-label", t.menu);
     document.querySelectorAll("[data-lang]").forEach(function (b) {
       b.setAttribute("aria-pressed", String(b.getAttribute("data-lang") === lang));
     });
+    var st = $("starters"); st.textContent = "";
+    t.starters.forEach(function (s) {
+      var b = el("button", "starter", s); b.type = "button";
+      b.addEventListener("click", function () { send(s); });
+      st.appendChild(b);
+    });
+    renderList();
   }
 
+  // ---------------------------------------------------------------- cards and messages
   function renderCard(c) {
     var t = T[lang];
-    if (c.type === "norm" && c.quote) {          // a sniper citation from codes_rk.db
+    if (c.type === "norm" && c.quote) {          // an exact citation with the highlighted sub-point
       var q = el("figure", "card cite");
       q.appendChild(el("figcaption", "cite-ref", c.ref + " — " + c.title));
       var bq = el("blockquote", "cite-text"), i = c.highlight ? c.quote.indexOf(c.highlight) : -1;
@@ -70,7 +171,6 @@
         bq.appendChild(document.createTextNode(c.quote.slice(i + c.highlight.length)));
       } else { bq.textContent = c.quote; }
       q.appendChild(bq);
-      if (c.edition) q.appendChild(el("p", "arts", c.edition));
       var row = el("p", "cite-links"), go = safeLink(c.url, t.highlight); go.className = "btn small primary";
       row.appendChild(go);
       if (c.article_url) { var ar = safeLink(c.article_url, t.article); ar.className = "btn small ghost"; row.appendChild(ar); }
@@ -99,7 +199,7 @@
         var li;
         if (c.type === "check") {
           li = el("li", it.status, (it.status === "ok" ? "✓ " : it.status === "partial" ? "≈ " : "✗ ") + it.req);
-          li.appendChild(el("small", null, "score " + it.score + (it.match ? " · " + it.match : "")));
+          if (it.match) li.appendChild(el("small", null, it.match));
         } else {
           li = el("li", null, it.label + (it.date ? ": " + it.date : ""));
           if (it.note) li.appendChild(el("small", null, it.note));
@@ -111,7 +211,6 @@
     }
     return el("div");
   }
-
   function renderDraft(dr) {
     var box = el("div", "draft");
     box.appendChild(el("strong", null, T[lang].draft));
@@ -123,35 +222,48 @@
     box.appendChild(btn); box.appendChild(pre);
     return box;
   }
-
-  function render(history, animate) {
+  function bubble(role, text) {
+    var b = el("div", "msg " + role);
+    if (role === "a") b.appendChild(el("div", "ava", "K"));
+    var body = el("div", "body"); if (text != null) body.appendChild(el("div", "txt", text));
+    b.appendChild(body);
+    return b;
+  }
+  function render(h, animate) {
+    history = h || [];
     var log = $("log"); log.textContent = "";
-    var n = (history || []).length;
-    (history || []).forEach(function (m, i) {
-      var b = el("div", "msg " + (m.r === "u" ? "u" : "a"));
-      if (animate && i === n - 1 && m.r === "a") b.classList.add("reveal");
-      var body = el("div", m.r === "u" && m.t.length > 400 ? "long" : null, m.t); b.appendChild(body);
-      if (m.pii) b.appendChild(el("span", "meta", T[lang].pii + m.pii));
+    var hasUser = history.some(function (m) { return m.r === "u"; });
+    $("welcome").hidden = hasUser; log.hidden = !hasUser;
+    var n = history.length;
+    var first = -1; history.some(function (m, i) { if (m.r === "u") { first = i; return true; } return false; });
+    if (hasUser) history.forEach(function (m, i) {
+      if (i < first) return;                 // the engine's service greeting stays hidden
+      var role = m.r === "u" ? "u" : "a", b = bubble(role, m.t), body = b.lastChild;
+      if (role === "u" && m.t.length > 400) body.firstChild.classList.add("long");
+      if (animate && i === n - 1 && role === "a") b.classList.add("reveal");
+      if (m.pii) body.appendChild(el("span", "meta", T[lang].pii + m.pii));
       if (m.c && m.c.length) {
         var cs = el("div", "cards");
         m.c.forEach(function (c, k) {
           var card = renderCard(c);
-          if (animate && i === n - 1) card.classList.add("reveal", "d" + Math.min(k + 1, 4));   // cards follow the text one by one
+          if (animate && i === n - 1) card.classList.add("reveal", "d" + Math.min(k + 1, 4));
           cs.appendChild(card);
         });
-        b.appendChild(cs);
+        body.appendChild(cs);
       }
-      if (m.d) b.appendChild(renderDraft(m.d));
+      if (m.d) body.appendChild(renderDraft(m.d));
       log.appendChild(b);
     });
-    var last = history && history.length ? history[history.length - 1] : null;
-    renderOptions(last && last.r === "a" ? last.o : []);
-    var lastMsg = log.lastElementChild; if (lastMsg) lastMsg.scrollIntoView({ block: "start", behavior: animate ? "smooth" : "auto" });
+    var last = n ? history[n - 1] : null;
+    renderOptions(hasUser && last && last.r === "a" ? last.o : []);
+    var lastMsg = log.lastElementChild;
+    if (lastMsg) lastMsg.scrollIntoView({ block: "start", behavior: animate ? "smooth" : "auto" });
+    renderList();
   }
   function renderOptions(opts) {
     var box = $("opts"); box.textContent = "";
     (opts || []).forEach(function (o) {
-      var b = el("button", "btn small", o); b.type = "button";
+      var b = el("button", "chip", o); b.type = "button";
       b.addEventListener("click", function () { send(o); });
       box.appendChild(b);
     });
@@ -165,19 +277,19 @@
     });
   }
 
-  // «Thinking»: the user's bubble at once, then 1.4–2.2 s (by the length of the request) of changing statuses while the
-  // request runs in parallel; the answer and its cards then fade in. The server answer is never delayed beyond that.
+  // «Thinking»: the user's bubble at once, then ~1.5 s of changing statuses while the request runs in parallel
   function thinking(text) {
     var log = $("log");
-    log.appendChild(el("div", "msg u", text));
-    var b = el("div", "msg a thinking"); b.setAttribute("role", "status"); b.setAttribute("aria-live", "polite");
+    $("welcome").hidden = true; log.hidden = false;
+    log.appendChild(bubble("u", text));
+    var b = bubble("a"); b.classList.add("thinking"); b.setAttribute("role", "status"); b.setAttribute("aria-live", "polite");
     var dots = el("span", "dots"); dots.setAttribute("aria-hidden", "true");
     for (var i = 0; i < 3; i++) dots.appendChild(el("i"));
     var line = el("span", "think-line", T[lang].think[0]);
-    b.appendChild(dots); b.appendChild(line); log.appendChild(b);
+    b.lastChild.appendChild(dots); b.lastChild.appendChild(line); log.appendChild(b);
     b.scrollIntoView({ block: "end", behavior: "smooth" });
     renderOptions([]);
-    var total = Math.round(1400 + Math.min(800, text.length * 9)), timers = [];
+    var total = 1500, timers = [];
     [1, 2].forEach(function (k) {
       timers.push(setTimeout(function () {
         line.classList.remove("swap"); void line.offsetWidth; line.classList.add("swap");
@@ -190,23 +302,30 @@
 
   function send(text) {
     if (busy) return;
-    busy = true;
+    busy = true; $("sendbtn").disabled = true;
     var th = text ? thinking(text) : null;
     if (!th) status(T[lang].sending);
-    var req = post("/api/pilot/step", { sid: localStorage.getItem(LS_SID), key: key(), message: text || "", lang: lang });
+    var k = key();
+    var req = post("/api/pilot/step", { sid: localStorage.getItem(LS_SID), key: k, message: text || "", lang: apiLang() });
     Promise.all([req, th ? th.done : null]).then(function (r) { return r[0]; }).then(function (j) {
-      busy = false; status("");
+      busy = false; $("sendbtn").disabled = false; status("");
       if (th) th.stop();
       if (j._status === 409) {
-        if (confirm(T[lang].mismatch)) { localStorage.removeItem(LS_SID); send(""); }
+        if (confirm(T[lang].mismatch)) newChat();
         return;
       }
       if (j._status !== 200) { status(T[lang].err + (j.detail || j._status)); return; }
       localStorage.setItem(LS_SID, j.sid);
-      if (j.key) localStorage.setItem(LS_KEY, j.key);
-      if (text) $("msg").value = "";
+      if (j.key) { localStorage.setItem(LS_KEY, j.key); k = j.key; }
+      if (text) { $("msg").value = ""; grow(); }
+      remember(j.sid, k, j.history);
+      if (text) touch(j.sid);
       render(j.history, !!th);
-    }).catch(function (e) { busy = false; if (th) th.stop(); status(T[lang].err + e); });
+    }).catch(function (e) { busy = false; $("sendbtn").disabled = false; if (th) th.stop(); status(T[lang].err + e); });
+  }
+
+  function grow() {                    // the composer grows with the text, up to ~8 lines
+    var m = $("msg"); m.style.height = "auto"; m.style.height = Math.min(m.scrollHeight, 200) + "px";
   }
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -216,22 +335,20 @@
       var v = $("msg").value.trim(); if (v) send(v);
     });
     $("msg").addEventListener("keydown", function (e) {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("form").requestSubmit(); }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("form").requestSubmit(); }
     });
-    $("clear").addEventListener("click", function () {
-      var sid = localStorage.getItem(LS_SID);
-      if (!confirm(T[lang].confirm)) return;
-      var done = function () {
-        localStorage.removeItem(LS_SID); localStorage.removeItem(LS_KEY);
-        $("log").textContent = ""; renderOptions([]); status(T[lang].cleared); send("");
-      };
-      if (sid) post("/api/pilot/clear", { sid: sid }).then(done, done); else done();
-    });
+    $("msg").addEventListener("input", grow);
+    $("newchat").addEventListener("click", newChat);
+    $("menu").addEventListener("click", function () { side(!document.body.classList.contains("side-open")); });
+    $("side-close").addEventListener("click", function () { side(false); });
+    $("scrim").addEventListener("click", function () { side(false); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") side(false); });
+    window.addEventListener("storage", function (e) { if (e.key === LS_LIST || e.key === LS_SID) renderList(); });
     document.querySelectorAll("[data-lang]").forEach(function (b) {
       b.addEventListener("click", function () {
-        lang = b.getAttribute("data-lang"); localStorage.setItem(LS_LANG, lang); applyLang();
+        lang = b.getAttribute("data-lang"); localStorage.setItem(LS_LANG, lang); applyLang(); render(history);
       });
     });
-    send("");   // restore the dialogue (or start a new one)
+    send("");   // restore the active chat (or start a new one)
   });
 })();

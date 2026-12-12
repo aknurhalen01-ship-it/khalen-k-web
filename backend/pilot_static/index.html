@@ -2,36 +2,56 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<title>Законодательный SOS · 6 кодексов РК (Әділет) · без ИИ — Khalen K</title>
-<link rel="stylesheet" href="/pilot-agent/app.css?v=3">
-<script src="/pilot-agent/app.js?v=3" defer></script>
+<meta name="theme-color" content="#212121">
+<title>Khalen AI · Нейросеть — Khalen K</title>
+<link rel="stylesheet" href="/pilot-agent/app.css?v=5">
+<script src="/pilot-agent/app.js?v=6" defer></script>
 </head>
 <body>
-<header class="bar">
-  <a class="brand" href="/">Khalen K</a>
-  <span class="tag" data-i="tag">6 кодексов РК (Әділет) · без ИИ</span>
-  <div class="langs" role="group" aria-label="Язык / Тіл">
-    <button type="button" data-lang="ru" aria-pressed="true">RU</button>
-    <button type="button" data-lang="kz" aria-pressed="false">KZ</button>
+<aside id="side" class="side" aria-label="Чаты">
+  <div class="side-top">
+    <a class="brand" href="/">Khalen K</a>
+    <button type="button" id="side-close" class="iconbtn only-mobile" aria-label="✕">✕</button>
   </div>
-</header>
-<main class="wrap">
-  <h1 data-i="title">Законодательный SOS</h1>
-  <p class="lead" data-i="lead">Расскажите, что случилось, — подскажу шаги и покажу точные нормы АППК, ГК, КоАП, Трудового кодекса, Кодекса о браке и семье и УК прямо из базы Әділет. Без ИИ и внешних сервисов. Не юридическая консультация.</p>
-  <p class="note" data-i="privacy">Личные данные скрываются до сохранения. История хранится бессрочно в зашифрованном виде; ключ есть только в этом браузере — без него запись не прочитать никому, включая сервер. Очистите данные браузера — история станет недоступна.</p>
-  <section id="log" class="log" aria-live="polite"></section>
-  <div id="opts" class="opts"></div>
-  <form id="form" class="composer">
-    <label for="msg" class="sr" data-i="label">Сообщение</label>
-    <textarea id="msg" rows="4" maxlength="20000" data-ph="ph" placeholder="Например: продавец нагрубил при возврате товара"></textarea>
-    <div class="row">
-      <button type="submit" class="btn primary" data-i="send">Отправить</button>
-      <button type="button" id="clear" class="btn ghost" data-i="clear">Очистить историю</button>
-      <span id="status" class="status" role="status"></span>
+  <button type="button" id="newchat" class="newchat" data-i="newchat">+ Новый чат</button>
+  <p class="side-h" data-i="recent">Недавние</p>
+  <nav id="chats" class="chats"></nav>
+  <p class="side-note" data-i="privacy">Khalen AI может ошибаться — сверяйте нормы по ссылке на Әділет. Не юридическая консультация. История зашифрована, ключ — только в этом браузере.</p>
+</aside>
+<div id="scrim" class="scrim" hidden></div>
+<div class="main">
+  <header class="bar">
+    <button type="button" id="menu" class="iconbtn only-mobile" aria-label="Меню" aria-controls="side" aria-expanded="false">☰</button>
+    <span class="live"><span class="dot" aria-hidden="true"></span>Online</span>
+    <span class="name" data-i="name">Khalen AI · Нейросеть</span>
+    <span class="spacer"></span>
+    <div class="langs" role="group" aria-label="Язык / Тіл / Language">
+      <button type="button" data-lang="ru" aria-pressed="true">RU</button>
+      <button type="button" data-lang="kz" aria-pressed="false">KZ</button>
+      <button type="button" data-lang="en" aria-pressed="false">EN</button>
     </div>
-  </form>
-</main>
+  </header>
+  <main id="scroll" class="scroll">
+    <div class="wrap">
+      <section id="welcome" class="welcome" hidden>
+        <div class="ava big" aria-hidden="true">K</div>
+        <h1 data-i="hello">Чем я могу помочь?</h1>
+        <div id="starters" class="starters"></div>
+      </section>
+      <section id="log" class="log" aria-live="polite"></section>
+      <div id="opts" class="opts"></div>
+    </div>
+  </main>
+  <div class="dock">
+    <form id="form" class="composer">
+      <label for="msg" class="sr" data-i="label">Сообщение</label>
+      <textarea id="msg" rows="1" maxlength="20000" placeholder="Опишите ситуацию…"></textarea>
+      <button type="submit" class="sendbtn" id="sendbtn" aria-label="Отправить">↑</button>
+    </form>
+    <p class="status" id="status" role="status"></p>
+  </div>
+</div>
 </body>
 </html>
