@@ -388,6 +388,16 @@ check("ME (v88): overview + one full-width screen per heavy module, every old bl
                                           "support-admin", "admin-victories"))
       and _me.count('data-me-part="overview"') == 9 and "function meScreen(name)" in web and "function mirrorMeBadges()" in web
       and '#view-me[data-me-screen="wins"] > .me-part:not([data-me-part="wins"])' in css)
+check("v89: hub polish — the Arnur counter is a number like the others, no 2-line cut in the project cards, the catalogue head aligned",
+      ".hub-stat.hs-arnur b { font-size:16px" not in css and "-webkit-line-clamp:2" not in css.split(".proj-desc")[1][:200]
+      and ".hub-catalog-head { display:flex; flex-direction:column;" in css and "GTA 6" in i18n)
+check("v89: the glowing «Support» button — header (short label under 430 px), menu item, after the analyser / SOS result, hub banner",
+      "@keyframes donate-glow" in css and "prefers-reduced-motion: reduce) { .btn-donate-glow" in css
+      and 'class="btn-donate-glow top-donate" href="#support"' in html and 'class="nav-support donate-nav"' in html
+      and 'id="sos-donate"' in html and "hub-support-go btn-donate-glow" in html and "donatePlaque('donate.plaque')" in web
+      and all(f"'{k}'" in i18n for k in ("donate.short", "donate.plaque", "donate.plaqueSos", "foot.supportPlain")))
+check("v89: SOS form asks for a confirmed e-mail / Telegram before sending (server: 403 contact_required)",
+      "t('sos.needContact')" in web and "'sos.needContact'" in i18n)
 check("CSP: no inline <script> code or style= attributes added",
       not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html) and " style=" not in html)
 
@@ -430,8 +440,8 @@ check("«Support» section: a view, a header tab and a footer link (KZ / RU / EN
                                                   "support.privacy", "support.legal"))
       and "Қолдау" in i18n and "'Support'" in i18n)
 items = sup[sup.index('<ol class="support-list">'):sup.index("</ol>")]
-check("«Support»: 4 items, the 4th (own compute node / LLM data center) links to Arnur with a plain <a href=\"/arnur\">",
-      items.count("<li") == 4 and '<a href="/arnur" data-route="arnur">Arnur</a>' in items
+check("«Support»: 5 items, the 4th (own compute node / LLM data center) links to Arnur with a plain <a href=\"/arnur\">, the 5th — the author",
+      items.count("<li") == 5 and 'data-i18n="support.item5"' in items and '<a href="/arnur" data-route="arnur">Arnur</a>' in items
       and "google.com" not in sup and "LLM дата-центра" in sup and "LLM дата-орталығын" in i18n
       and "LLM data center" in i18n and not re.search(r"\son[a-z]+=", items))
 check("«Support»: the one DonationAlerts link donationalerts.com/r/khalenk, new tab, noopener noreferrer",
@@ -440,8 +450,10 @@ check("«Support»: the one DonationAlerts link donationalerts.com/r/khalenk, ne
 check("«Support»: no third-party widget — no iframe / script / embed / object / form, no DonationAlerts in JS or CSS",
       not re.search(r"<(iframe|script|embed|object|form)\b", sup, re.I) and "donationalerts" not in web.lower()
       and "donationalerts" not in css.lower() and "<iframe" not in html.lower())
-check("«Support»: the 42-VI note (voluntary help, not a payment for services) and the CSP stays strict",
-      "42-VI" in sup and 'data-i18n="support.legal"' in sup and " style=" not in html
+check("«Support» (v89): a gift to a private individual — the author — under art. 506 of the Civil Code (adilet), not a payment, and the CSP stays strict",
+      "ст. 506 Гражданского кодекса" in sup and "физическому лицу — автору проекта Khalen K" in sup and "K990000409_" in sup
+      and "506-бабына" in i18n and "Article 506 of the Civil Code" in i18n and "гражданской инициатив" not in sup
+      and 'data-i18n="support.legal"' in sup and " style=" not in html
       and not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html)
       and "script-src 'self'" in nginx_headers and "style-src 'self'" in nginx_headers
       and "donationalerts" not in nginx_headers.lower())

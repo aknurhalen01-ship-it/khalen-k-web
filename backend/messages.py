@@ -161,9 +161,14 @@ MESSAGES = {
         "en": "Contact: enter a phone number, Telegram @username or e-mail",
     },
     "sos_limit": {
-        "kk": "Тәулігіне {n} SOS-сигналдан артық жариялауға болмайды",
-        "ru": "Можно публиковать не больше {n} SOS-сигналов в сутки",
-        "en": "You can publish no more than {n} SOS alerts per day",
+        "kk": "Бүгінгі SOS-сигналдар лимиті таусылды (тәулігіне {n}-тен артық емес). Жағдай шұғыл болса, тікелей жазыңыз: t.me/khalen_kk",
+        "ru": "Лимит SOS-сигналов на сегодня исчерпан (не более {n} в сутки). Если ситуация экстренная, напишите напрямую: t.me/khalen_kk",
+        "en": "Today's SOS alert limit has been reached (no more than {n} per day). If it is an emergency, write directly: t.me/khalen_kk",
+    },
+    "sos_contact_required": {
+        "kk": "SOS-сигнал жариялау үшін профильде e-mail немесе Telegram-ды растаңыз — бұл спамнан қорғайды",
+        "ru": "Чтобы опубликовать SOS-сигнал, подтвердите e-mail или Telegram в профиле — это защита от спама",
+        "en": "To publish an SOS alert, confirm your e-mail or Telegram in your profile — this protects against spam",
     },
     "sos_photo_count": {
         "kk": "Бір сигналға {n} фотодан артық тіркеуге болмайды",

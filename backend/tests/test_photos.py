@@ -1,6 +1,7 @@
 """SOS photos: upload, EXIF/GPS wipe, invalid files, decompression bombs, path traversal, deletion
 from disk (expiry, account deletion, admin). Real ASGI app on a throw-away DB: python test_photos.py"""
 import _paths  # noqa: F401,E402  (backend/ on sys.path, UTF-8 output)
+import hashlib  # noqa: E402
 import asyncio
 import base64
 import io
@@ -77,6 +78,8 @@ def user(name):
         app.create_account(c, name, app.bcrypt.hashpw(b"Str0ng-pass", app.bcrypt.gensalt(4)).decode())
     with app.db() as c:
         uid = c.execute("SELECT id FROM users WHERE username_lc = ?", (name,)).fetchone()["id"]
+        c.execute("UPDATE users SET contact_verified = 1, verified_channel = 'email', verified_hash = ? WHERE id = ?",
+                  (hashlib.sha256(name.lower().encode()).hexdigest(), uid))          # v89: an SOS alert needs a confirmed contact
     return uid, app._issue_token(app.Response(), uid)
 
 

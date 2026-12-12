@@ -1,6 +1,8 @@
 """SOS: Paws — GeoIP, Resend gateway (mocked), rate limit, subscribe / verify / unsubscribe, alerts,
 admin volunteers. Runs the real ASGI app (all middleware) on a throw-away DB: python test_sos.py"""
 import _paths  # noqa: F401,E402  (backend/ on sys.path, UTF-8 output)
+import hashlib  # noqa: E402
+from messages import MESSAGES  # noqa: E402
 import asyncio
 import contextlib
 import io
@@ -87,11 +89,16 @@ def token_for(uid):
     return app._issue_token(app.Response(), uid)
 
 
-def user(name):
+def user(name, verified=True):
+    """verified: a confirmed e-mail (an HMAC hash only) — v89: an SOS alert needs a confirmed contact."""
     with app.db() as c:                   # sign-up flow itself: test_register.py
         app.create_account(c, name, app.bcrypt.hashpw(b"Str0ng-pass", app.bcrypt.gensalt(4)).decode())
     with app.db() as c:
-        return c.execute("SELECT id FROM users WHERE username_lc = ?", (name.lower(),)).fetchone()["id"]
+        uid = c.execute("SELECT id FROM users WHERE username_lc = ?", (name.lower(),)).fetchone()["id"]
+        if verified:
+            c.execute("UPDATE users SET contact_verified = 1, verified_channel = 'email', verified_hash = ? WHERE id = ?",
+                      (hashlib.sha256(name.lower().encode()).hexdigest(), uid))
+    return uid
 
 
 # ---------------------------------------------------------------- 1. GeoIP mapping (no IP involved)
@@ -264,6 +271,15 @@ alert = {"region": "ala", "category": "injured", "landmark": "Парк 28 пан
          "consent": True}
 s, d, _ = call("POST", "/api/sos", alert)
 check("guest cannot post an alert -> 401", s == 401, (s, d))
+nocontact = user("nocontact1", verified=False)
+s, d, _ = call("POST", "/api/sos", alert, token_for(nocontact))
+with app.db() as c:
+    n_nc = c.execute("SELECT COUNT(*) FROM sos_alerts WHERE user_id = ?", (nocontact,)).fetchone()[0]
+check("v89: signed in WITHOUT a confirmed e-mail / Telegram -> 403 contact_required (confirm it in the profile), nothing stored",
+      s == 403 and d.get("code") == "contact_required" and d["detail"] == app.tr("sos_contact_required") and n_nc == 0, (s, d))
+check("v89: the contact_required text in KZ / RU / EN names e-mail and Telegram",
+      all("Telegram" in MESSAGES["sos_contact_required"][l] and "e-mail" in MESSAGES["sos_contact_required"][l]
+          for l in ("kk", "ru", "en")))
 s, d, _ = call("POST", "/api/sos", {**alert, "consent": False}, t_author)
 check("alert without consent -> 400", s == 400, (s, d))
 s, d, _ = call("POST", "/api/sos", {**alert, "contact_info": "call me maybe"}, t_author)
@@ -291,6 +307,9 @@ check("alerts 2–5 within 24 h are allowed (5 per day)", codes == [202] * 4, co
 s, d, _ = call("POST", "/api/sos", alert, t_author)
 check("6th alert within 24 h -> 429 with «no more than 5» (kk / ru / en)", s == 429 and d["detail"] == app.tr("sos_limit", n=5)
       and "5" in d["detail"], (s, d))
+check("v89: the limit text says «today», «5 per day» and the direct contact t.me/khalen_kk (kk / ru / en)",
+      all("t.me/khalen_kk" in MESSAGES["sos_limit"][l] and "{n}" in MESSAGES["sos_limit"][l] for l in ("kk", "ru", "en"))
+      and "Лимит SOS-сигналов на сегодня исчерпан (не более 5 в сутки)" in MESSAGES["sos_limit"]["ru"].format(n=5))
 with app.db() as c:
     n6 = c.execute("SELECT COUNT(*) FROM sos_alerts WHERE user_id = (SELECT user_id FROM sos_alerts WHERE id = ?)", (first_id,)).fetchone()[0]
 check("…the 6th alert was not stored", n6 == 5, n6)

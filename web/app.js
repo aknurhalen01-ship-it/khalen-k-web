@@ -2227,13 +2227,19 @@ function renderAiResult(srv, d) {
   ];
 }
 
+/* «Support» after a result: a small plaque with the glowing button, leading to #support. */
+function donatePlaque(key) {
+  return h('aside', { class: 'donate-plaque' }, h('p', null, t(key)),
+    h('a', { class: 'btn-donate-glow', href: '#support' }, h('span', { 'aria-hidden': 'true' }, '❤'), ' ', t('foot.supportPlain')));
+}
+
 function renderResult(d, srv) {
   lastAnalysis = { d, srv };
   const box = $('#law-result');
   const savedNote = srv.doc_id && h('p', { class: 'note ok-note small saved-note' },
     '💾 ', t('res.saved'), ' ', h('a', { href: '#account' }, t('res.savedLink')));
   const notice = srv.notice && h('p', { class: 'note pii small' }, srv.notice);
-  box.replaceChildren(...[notice, savedNote].filter(Boolean), ...renderAiResult(srv, d));
+  box.replaceChildren(...[notice, savedNote].filter(Boolean), ...renderAiResult(srv, d), donatePlaque('donate.plaque'));
   box.hidden = false;
 }
 
@@ -3148,6 +3154,9 @@ $('#sos-form').addEventListener('submit', async (e) => {
   const msg = $('#sos-msg');
   msg.className = 'msg';
   if (!sosRegion) { msg.textContent = t('sos.needRegion'); return; }
+  // a confirmed e-mail / Telegram is required (the server checks it too: 403 «contact_required»)
+  const needContact = () => msg.replaceChildren(t('sos.needContact'), ' ', h('a', { href: '#account' }, t('nav.profile') + ' →'));
+  if (user && !user.contact_verified) { needContact(); return; }
   const body = {
     region: sosRegion, category: $('#sos-category').value, landmark: $('#sos-landmark').value.trim(),
     description: $('#sos-description').value.trim(), contact_info: $('#sos-contact').value.trim(),
@@ -3158,6 +3167,7 @@ $('#sos-form').addEventListener('submit', async (e) => {
   try {
     const r = await postJson('sos', body);
     // 422 content_rejected: the text stays in the form — the author can fix it or appeal
+    if (r.data && r.data.code === 'contact_required') { if (user) user.contact_verified = false; needContact(); return; }
     if (!r.ok) { msg.textContent = r.status === 401 ? t('err.session') : apiError(r); return; }
     e.target.reset();
     sosPick.reset();
@@ -3182,6 +3192,7 @@ function sosModShow(state, data) {
   box.hidden = false;
   box.className = 'mod-status ' + state;
   $('#sos-mod-appeal').hidden = state !== 'rejected';
+  $('#sos-donate').hidden = state !== 'done';
   const text = {
     checking: t('mod.sosChecking'), queued: t('mod.sosQueued'), done: t('mod.sosDone'),
     review: t('mod.sosReview'), rejected: (data && data.detail) || t('mod.sosRejected'), late: t('mod.sosLate'),

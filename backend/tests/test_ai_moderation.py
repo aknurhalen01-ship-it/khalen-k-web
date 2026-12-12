@@ -19,6 +19,7 @@ gemini._transport (the real pipeline: key pool, round-robin, 429 rest, slots, pa
 13. Zero-Log: no text, login or reason in the server output
 14. analyzer regression: the analyzer request is byte for byte the old one; budgets 12 s / 300 s"""
 import _paths  # noqa: F401,E402  (backend/ on sys.path, UTF-8 output)
+import hashlib  # noqa: E402
 import asyncio
 import contextlib
 import io
@@ -147,9 +148,11 @@ def call(method, path, body=None, cookie=None, headers=()):
 def make_user(name, admin=False):
     with app.db() as c:
         return c.execute("INSERT INTO users (username, username_lc, password_hash, daily_requests_used, last_reset_date, "
-                         "created_at, is_admin, consent_version, consent_given_at) VALUES (?,?,?,0,?,?,?,?,?)",
+                         "created_at, is_admin, consent_version, consent_given_at, contact_verified, verified_channel, "
+                         "verified_hash) VALUES (?,?,?,0,?,?,?,?,?,1,'email',?)",          # v89: SOS needs a confirmed contact
                          (name, name.lower(), bcrypt.hashpw(b"x", bcrypt.gensalt(4)).decode(), app._today(),
-                          app._now_iso(), 1 if admin else 0, app.CONSENT_VERSION, app._now_iso())).lastrowid
+                          app._now_iso(), 1 if admin else 0, app.CONSENT_VERSION, app._now_iso(),
+                          hashlib.sha256(name.encode()).hexdigest())).lastrowid
 
 
 def tok(uid):
@@ -287,6 +290,18 @@ check("heuristic: the author's own text again within 24 h -> 422 flood", st == 4
 check("heuristics: no Gemini call for obvious junk", len(REQS) == 1, len(REQS))     # only the first (original) story
 check("heuristics: alerts with source «heuristic»", [x["source"] for x in alerts()[n_al:]] == ["heuristic"] * 5,
       [x["source"] for x in alerts()[n_al:]])
+# v89: the daily limit (5 SOS per account) counts the refused attempts too — a flooder cannot keep hitting the filter
+U6 = make_user("flooder6")
+T6 = tok(U6)
+junk = ["ааааааааааааааааа ыыыыыыы", "1234 5678 !!!! ???? 9999 0000 ....", "Смотрите a1.com b2.ru c3.kz d4.net кот",
+        "Лучшее онлайн-казино и промокод для всех", "ббббббббббббббб ъъъъъъъ"]
+codes = [call("POST", "/api/sos", sos(x), T6)[0] for x in junk]
+check("limit: 5 junk attempts of the day are all checked (422 heuristic)", codes == [422] * 5, codes)
+n_req = len(REQS)
+st, d = call("POST", "/api/sos", sos("Собака сбита машиной у остановки, нужна помощь"), T6)
+check("limit: after 5 refused attempts a clean alert -> 429 «limit for today», nothing stored, no Gemini call",
+      st == 429 and "t.me/khalen_kk" in d["detail"] and len(REQS) == n_req
+      and one("SELECT COUNT(*) FROM sos_alerts WHERE user_id = ?", U6)[0] == 0, (st, d))
 
 # ================================================================ 5 + 6. AI unavailable
 reset_ai()

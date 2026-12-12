@@ -2241,10 +2241,22 @@ def _victories_today(user_id: int) -> int:
                             (user_id, _iso(_utcnow() - dt.timedelta(days=1)))).fetchone()[0]
 
 
+# The SOS daily limit counts EVERY attempt of the last 24 h: stored alerts (published, pending, hidden as spam) AND the
+# attempts the local heuristics refused at once (they are not stored as alerts, only as a «heuristic» spam alert) —
+# a flooder cannot keep hitting the filter.
+SOS_TODAY_SQL = ("SELECT (SELECT COUNT(*) FROM sos_alerts WHERE user_id = ? AND created_at >= ?) + "
+                 "(SELECT COUNT(*) FROM spam_alerts WHERE module = 'sos' AND source = 'heuristic' AND user_id = ? "
+                 "AND created_at >= ?)")
+
+
+def _sos_attempts(conn, user_id: int) -> int:
+    since = _iso(_utcnow() - dt.timedelta(days=1))
+    return conn.execute(SOS_TODAY_SQL, (user_id, since, user_id, since)).fetchone()[0]
+
+
 def _sos_today(user_id: int) -> int:
     with db() as conn:
-        return conn.execute("SELECT COUNT(*) FROM sos_alerts WHERE user_id = ? AND created_at >= ?",
-                            (user_id, _iso(_utcnow() - dt.timedelta(days=1)))).fetchone()[0]
+        return _sos_attempts(conn, user_id)
 
 
 def _recent_texts(module: str, user_id: int) -> list[str]:
@@ -3789,6 +3801,8 @@ async def sos_create(item: SosIn, background: BackgroundTasks, user: sqlite3.Row
     included) runs in the background: ok / unsure -> published and mailed to volunteers; spam -> hidden + an alert in
     ME; the AI unavailable for 300 s -> published «unchecked» (or premoderation if the heuristics saw soft signals)."""
     await run_in_threadpool(sos_guard, user)          # «under revision»: the administrator only
+    if not contact_ok(user):                          # a confirmed e-mail / Telegram, as for the AI and the chat
+        raise CodedError(403, "contact_required", tr("sos_contact_required"))
     if item.consent is not True:
         raise HTTPException(400, tr("sos_consent"))
     if item.region not in REGIONS:
@@ -3827,9 +3841,7 @@ async def sos_create(item: SosIn, background: BackgroundTasks, user: sqlite3.Row
     def store() -> int:
         now = _utcnow()
         with db() as conn:
-            recent = conn.execute("SELECT COUNT(*) FROM sos_alerts WHERE user_id = ? AND created_at >= ?",
-                                  (user["id"], _iso(now - dt.timedelta(days=1)))).fetchone()[0]
-            if recent >= SOS_PER_DAY and not admin:
+            if not admin and _sos_attempts(conn, user["id"]) >= SOS_PER_DAY:
                 raise HTTPException(429, tr("sos_limit", n=SOS_PER_DAY))
             alert_id = conn.execute(
                 "INSERT INTO sos_alerts (user_id, region, category, landmark, description, contact_info, status, "

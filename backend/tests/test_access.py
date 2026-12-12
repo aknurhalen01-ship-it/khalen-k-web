@@ -3,6 +3,7 @@ compliance gate (consent_required), the AI Response Analyzer lock, SOS 24/7 duri
 alerts ONLY by registry volunteers / shelters. Real ASGI app, throw-away DB, Resend + Telegram mocked:
 python test_access.py"""
 import _paths  # noqa: F401,E402  (backend/ on sys.path, UTF-8 output)
+import hashlib  # noqa: E402
 import asyncio
 import base64
 import io
@@ -248,6 +249,10 @@ for method, path, body in [("POST", "/api/victories", {"title": "Тест", "bef
 s, d = call("GET", "/api/me", None, tok4)
 check("…while /api/me still works (profile, consent button, account deletion stay reachable)", s == 200 and d["consent_current"] is False, (s, d))
 s, d = call("POST", "/api/consent", {"consent": True}, tok4)
+s, d = call("POST", "/api/sos", ALERT, tok4)
+check("v89: consent given but no confirmed e-mail / Telegram -> SOS 403 contact_required", s == 403 and d.get("code") == "contact_required", (s, d))
+with app.db() as c:
+    c.execute("UPDATE users SET contact_verified = 1, verified_channel = 'email', verified_hash = ? WHERE id = ?", (hashlib.sha256(b'old-consent').hexdigest(), uid4))
 s, d = call("POST", "/api/sos", ALERT, tok4)
 check("after «Confirm» the same user can post an SOS alert (202: the AI check in the background)", s == 202, (s, d))
 alert1 = d["id"]
