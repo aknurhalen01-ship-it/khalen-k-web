@@ -24,6 +24,7 @@ import os
 import re
 import sqlite3
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODES_DB = os.environ.get("CODES_DB", "/opt/khalen-k/data/codes_rk.db")
@@ -357,14 +358,16 @@ SUBJECTS = {
                r"тишин|сосед\w* (шум|сверху|снизу|за стеной)|подъезд|лифт|отоплени|көршілер шулайды",
 }
 # who (nominative) — woven into the steps, e.g. «что именно сказал врач в больнице»
-WHO = [(r"\b(врач\w*|доктор\w*|медсестр\w*|терапевт\w*|хирург\w*|стоматолог\w*|дәрігер\w*)", "medical"),
+WHO = [(r"\b(сотрудни\w* (?:банка|магазина|акимата|цона|школы|больницы|поликлиники|полиции|кск|оси|страховой|мфо|аптеки))", "staff"),
+       (r"\b(врач\w*|доктор\w*|медсестр\w*|терапевт\w*|хирург\w*|стоматолог\w*|дәрігер\w*)", "medical"),
        (r"\b(продав\w*|кассир\w*|менеджер\w*|охранник\w*|сатушы\w*)", "consumer"),
        (r"\b(полицейск\w*|патрульн\w*|участков\w*|инспектор\w*|полиция\w*)", "police"),
        (r"\b(работодател\w*|начальник\w*|директор\w*|руководител\w*|жұмыс беруші)", "salary"),
        (r"\b(аким\w*|чиновник\w*|госорган\w*|әкім\w*)", "akimat"),
        (r"\b(коллектор\w*|банк\w*|мфо)\b", "bank"), (r"\b(сосед\w*|кск|оси)\b", "housing"),
        (r"\b(судебн\w* исполнител\w*|чси)\b", "enforcement"), (r"\b(страхов\w* компани\w*|страховщик\w*|страховая|страховой)\b", "traffic"),
-       (r"\b(учител\w*|воспитател\w*|мұғалім\w*)", "education")]
+       (r"\b(учител\w*|воспитател\w*|мұғалім\w*)", "education"),
+       (r"\b(пациент\w*|клиент\w*|покупател\w*|посетител\w*|прохож\w*|незнаком\w*|родственник\w*|пассажир\w*|родител\w*|науқас|көрші|сатып алушы)", "person")]
 NOMINATIVE = {"врача": "врач", "врачом": "врач", "врачи": "врачи", "доктора": "доктор", "медсестры": "медсестра", "медсестрой": "медсестра",
               "продавца": "продавец", "продавцом": "продавец", "продавщица": "продавщица", "продавщицы": "продавщица",
               "кассира": "кассир", "кассиром": "кассир", "полицейского": "полицейский", "полицейским": "полицейский",
@@ -375,7 +378,9 @@ NOMINATIVE = {"врача": "врач", "врачом": "врач", "врачи"
               "соседа": "сосед", "соседей": "соседи", "соседом": "сосед", "соседка": "соседка", "соседки": "соседка",
               "кск": "КСК", "оси": "ОСИ", "чси": "судебный исполнитель", "страховой компании": "страховая компания",
               "страховая компания": "страховая компания", "страховщика": "страховщик", "страховая": "страховая компания",
-              "страховой": "страховая компания"}
+              "страховой": "страховая компания", "пациента": "пациент", "пациентом": "пациент", "пациентка": "пациентка",
+              "клиента": "клиент", "клиентом": "клиент", "покупателя": "покупатель", "посетителя": "посетитель",
+              "прохожего": "прохожий", "незнакомца": "незнакомец", "родителя": "родитель", "родители": "родители"}
 WHO_DEFAULT = {"medical": ("врач", "дәрігер"), "consumer": ("продавец", "сатушы"), "police": ("сотрудник полиции", "полиция қызметкері"),
                "salary": ("работодатель", "жұмыс беруші"), "akimat": ("госорган", "мемлекеттік орган"),
                "alimony": ("второй родитель", "екінші ата-ана"), "fraud": ("мошенники", "алаяқтар"),
@@ -477,7 +482,7 @@ def extract_who(text: str, subject):
     for rx, subj in WHO:
         m = re.search(rx, low)
         if m:
-            w = m.group(1)
+            w = re.sub(r"^сотрудни\w*", "сотрудник", m.group(1))
             return NOMINATIVE.get(w, w)
     return None
 
@@ -564,10 +569,52 @@ BRIDGES = {
                                "жұмыс берушінің келісім комиссиясына (бар болса) немесе бірден сотқа; қатар — еңбек инспекциясына eOtinish арқылы")),
     ("enforcement", None): ([("gk", "251")], ("судебному исполнителю — письменное ходатайство с документами о доходах; при отказе — жалоба в суд",
                                               "сот орындаушысына — табыс құжаттарымен жазбаша өтінішхат; бас тартса — сотқа шағым")),
-    (None, "insult"): ([("uk", "131"), ("gk", "951")],
-                       ("руководителю организации, где это произошло, — письменно или через eOtinish",
-                        "болған ұйымның басшысына — жазбаша немесе eOtinish арқылы")),
 }
+# [party status x action] — no templates per profession: the article set comes from the action, the route from who did it
+GENERIC = {
+    "insult": [("uk", "131"), ("gk", "951")],
+    "violence": [("uk", "109-1"), ("uk", "108-1"), ("gk", "951")],
+    "threat": [("uk", "115")],
+}
+ACT_ROUTE = {   # to the state, whoever did it
+    "insult": None,
+    "violence": ("в полицию — 102 или участковому; травмы зафиксируйте сразу: травмпункт, затем судебно-медицинская экспертиза (СМЭ) "
+                 "по направлению полиции", "полицияға — 102 не учаскелікке; жарақатты бірден тіркеңіз: травмпункт, сосын полиция "
+                 "жолдамасымен сот-медициналық сараптама (СМС)"),
+    "threat": ("в полицию — 102 или участковому, письменное заявление об угрозах", "полицияға — 102 не учаскелікке, қорқыту туралы жазбаша арыз"),
+}
+ORG_ROUTE = {   # to the organisation the offender works for
+    "bank": ("руководству банка и в Агентство по регулированию и развитию финансового рынка (АРРФР) — через eOtinish",
+             "банк басшылығына және Қаржы нарығын реттеу агенттігіне (ҚНРДА) — eOtinish арқылы"),
+    "medical": ("главврачу и в Минздрав РК — через eOtinish", "бас дәрігерге және ДСМ-ге — eOtinish арқылы"),
+    "consumer": ("руководству магазина и в департамент по защите прав потребителей — через eOtinish",
+                 "дүкен басшылығына және тұтынушылар құқығын қорғау департаментіне — eOtinish арқылы"),
+    "education": ("директору и в управление образования — через eOtinish", "директорға және білім басқармасына — eOtinish арқылы"),
+    "akimat": ("в вышестоящий орган или в прокуратуру — через eOtinish", "жоғары тұрған органға не прокуратураға — eOtinish арқылы"),
+    "housing": ("в КСК/ОСИ письменно, при бездействии — в акимат через eOtinish", "ПИК/ОСИ-ға жазбаша, әрекетсіз болса — әкімдікке eOtinish арқылы"),
+    "traffic": ("в страховую компанию и в АРРФР — через eOtinish", "сақтандыру компаниясына және ҚНРДА-ға — eOtinish арқылы"),
+    "enforcement": ("в суд — жалоба на действия судебного исполнителя", "сотқа — сот орындаушысының әрекетіне шағым"),
+}
+ORG_DEFAULT = ("руководителю организации, где это произошло, — письменно или через eOtinish",
+               "болған ұйымның басшысына — жазбаша немесе eOtinish арқылы")
+PERSON_ROUTE = ("участковому полицейскому — письменное заявление; компенсация морального вреда — иском в суд",
+                "учаскелік полицейге — жазбаша арыз; моральдық зиян өтемі — сотқа талап арызбен")
+# the user is the worker and the victim (a patient / client / parent insulted them at work)
+STAFF_VICTIM = {
+    "medical": ([("koap", "80-1", "2."), ("uk", "131"), ("gk", "951")],
+                ("руководству медорганизации — служебной запиской в тот же день (время приёма, свидетели), и в полицию — заявление",
+                 "медұйым басшылығына — сол күні қызметтік хатпен (қабылдау уақыты, куәгерлер), және полицияға — арыз")),
+    None: ([("uk", "131"), ("gk", "951")],
+           ("руководству — служебной запиской в тот же день (время, свидетели), и участковому или в полицию — заявление",
+            "басшылыққа — сол күні қызметтік хатпен (уақыты, куәгерлер), және учаскелікке не полицияға — арыз")),
+}
+SELF_ROLE = re.compile(r"\b(?:я|мен)\s*[,—-]?\s*(?:(?:работаю|являюсь)\s+)?(врач\w*|медсестр\w*|медбрат\w*|фельдшер\w*|медработник\w*|"
+                       r"медицинск\w* работник\w*|фармацевт\w*|провизор\w*|санитар\w*|дәрігер\w*|мейірбике\w*|учител\w*|педагог\w*|"
+                       r"воспитател\w*|мұғалім\w*|продав\w*|кассир\w*|консультант\w*|официант\w*|водител\w*|кондуктор\w*|курьер\w*|"
+                       r"охранник\w*|сотрудник\w*|сатушы\w*)", re.I)
+_MED_ROLE = re.compile(r"врач|медсестр|медбрат|фельдшер|медработ|медицинск|фармацевт|провизор|санитар|дәрігер|мейірбике")
+_PERSON = re.compile(r"^(сосед|пациент|клиент|покупател|посетител|прохож|незнаком|родственник|родител|ученик|студент|пассажир|"
+                     r"муж\b|жена|брат|сестра|знаком|көрші|науқас|сатып алушы)")
 CONF_MIN_MATCH, CONF_MIN_RATIO = 2, 0.2      # confidence gate for free FTS5 hits
 
 
@@ -679,7 +726,8 @@ _OBJ = re.compile(r"^\s*(?:(?:мой|моя|мою|мои|моим|моих|мо
                   re.I)
 _SPAN = re.compile(r"\b(?:уже\s+)?полгода\b|\b(уже\s+)?(\d+|один|одну|два|две|три|четыре|пять|шесть|несколько|полгода|полтора)\s*"
                    r"(дн\w*|недел\w*|месяц\w*|год\w*|лет)\b", re.I)
-_CIRC = re.compile(r"\b(при|во время|после)\s+([а-яё]+)(\s+[а-яё]+)?", re.I)
+_CIRC = re.compile(r"\b(при|во время|после)\s+([а-яё]+)(\s+[а-яё]+)?|\bна\s+(при[её]ме|смене|дежурстве|уроке|вызове)\b", re.I)
+_TRANS = re.compile(r"(?:не\s+)?(?:удар|избил|толкнул|оскорб|унизил|обозвал|запугива)")
 _YOU = [(r"\bменя\b", "вас"), (r"\bмне\b", "вам"), (r"\bмой\b", "ваш"), (r"\bмоя\b", "ваша"), (r"\bмою\b", "вашу"),
         (r"\bмои\b", "ваши"), (r"\bмоего\b", "вашего"), (r"\bмоей\b", "вашей"), (r"\bмоих\b", "ваших"), (r"\bмоим\b", "вашим"), (r"\bмоему\b", "вашему"), (r"\bнас\b", "вас"),
         (r"\bнам\b", "вам"), (r"\bнаш\w*", "ваш")]
@@ -697,6 +745,8 @@ def mirror(st, text, lang) -> str:
         obj = _OBJ.match(low[m.end():])
         if obj and obj.group(1) not in ("меня", "мне", "нам", "нас"):
             v += " " + obj.group(0).strip()
+        elif st.get("who") and _TRANS.match(v) and (not obj or obj.group(1) in ("меня", "нас")):
+            v += " вас"                              # the victim is the user: «ударил» -> «ударил вас»
         if v not in verbs and not any(v in x for x in verbs):
             verbs.append(v)
         if len(verbs) == 3:
@@ -711,7 +761,7 @@ def mirror(st, text, lang) -> str:
     acts = verbs[0] if len(verbs) == 1 else ", ".join(verbs[:-1]) + " и " + verbs[-1]
     core = " ".join(x for x in [who, (st.get("facts") or {}).get("place") or "", acts] if x)
     circ = _CIRC.search(low)
-    if circ and circ.group(2) not in ("этом", "том", "чего"):
+    if circ and circ.group(2) not in ("этом", "том", "чего") and circ.group(0) not in core:
         core += " " + circ.group(0)
     span = _SPAN.search(low)
     if span:
@@ -721,11 +771,16 @@ def mirror(st, text, lang) -> str:
         core += L(lang, f", речь о сумме {amounts[0]}", "")
     for rx, rep in _YOU:
         core = re.sub(rx, rep, core)
-    lead = _pick(st, "mirror", MIRROR_LEADS)
+    if sum(h.get("r") == "u" for h in st.get("history", [])) <= 1:   # first user turn: vary the opener by the text itself
+        k = zlib.crc32(norm_text(text).encode("utf-8")) % len(MIRROR_LEADS)   # stable across restarts, unlike hash()
+        st.setdefault("recent", []).append(f"mirror{k}")
+        lead = MIRROR_LEADS[k]
+    else:
+        lead = _pick(st, "mirror", MIRROR_LEADS)
     return lead.format(core)
 
 
-MIRROR_LEADS = ["Если я правильно понял: {}.", "То есть {}.", "Получается, {}."]
+MIRROR_LEADS = ["Получается, {}.", "Если я правильно понял, {}.", "То есть {}.", "Судя по описанию, {}.", "Вижу, что {}."]
 
 
 # ---------------------------------------------------------------- «На шаг вперёд»: the other side's typical move
@@ -771,6 +826,18 @@ LOOKAHEAD = {
                      "Шотқа, жәрдемақыны қоса, толық тыйым салынуы мүмкін — кейбір төлемдерден өндіріп алуға болмайды: сот орындаушысынан босатуды сұраңыз.", None)],
     "education": [("oral_conflict", "Школа может свести всё к «недопониманию» — обращайтесь к директору письменно и сохраняйте копию с отметкой о приёме.",
                    "Мектеп бәрін «түсінбеушілік» деп жаба салуы мүмкін — директорға жазбаша жүгініп, көшірмесін сақтаңыз.", None)],
+    "*/violence": [("self_defence", "Обидчик может заявить, что вы «сами напали» или что травм не было, — поэтому зафиксируйте побои в первые сутки "
+                    "(травмпункт, затем СМЭ) и попросите сохранить записи камер: их хранят недолго.",
+                    "Кінәлі «өзі бірінші тиісті» не «жарақат болған жоқ» деуі мүмкін — сондықтан соққыны бірінші тәулікте тіркеңіз "
+                    "(травмпункт, сосын СМС) және камера жазбаларын сақтауды сұраңыз: оларды ұзақ сақтамайды.", None)],
+    "person": [("deny_person", "Человек может отрицать сам факт или заявить, что вы «первыми начали», — запишите контакты свидетелей сразу, "
+                "а если конфликт повторяется, держите телефон наготове для записи.",
+                "Ол фактіні жоққа шығаруы не «өзің бастадың» деуі мүмкін — куәгерлердің байланысын бірден жазып алыңыз, "
+                "жанжал қайталанса, жазуға телефонды дайын ұстаңыз.", None)],
+    "staff": [("counter", "Другая сторона может подать встречную жалобу и выставить конфликт как ваш отказ или грубость — оформите "
+               "служебную записку в тот же день, укажите время и свидетелей и попросите руководство сохранить запись камер.",
+               "Қарсы тарап қарсы шағым беріп, жанжалды сіздің дөрекілігіңіз деп көрсетуі мүмкін — сол күні қызметтік хат жазып, "
+               "уақыты мен куәгерлерді көрсетіңіз, камера жазбасын сақтауды сұраңыз.", None)],
     "general": [("deny", "Другая сторона может просто отрицать сам факт — поэтому всё важное переводите в письменную форму и сохраняйте номера регистрации.",
                  "Қарсы тарап фактінің өзін жоққа шығаруы мүмкін — сондықтан маңыздының бәрін жазбаша ресімдеп, тіркеу нөмірлерін сақтаңыз.", None)],
 }
@@ -779,7 +846,13 @@ LOOKAHEAD = {
 def lookahead(st, lang, skip_used=True) -> str:
     """One short warning about the other side's typical move, never about evidence the user already has."""
     subj = st.get("subject") or "general"
-    pools = LOOKAHEAD.get(f"{subj}/{st.get('action')}", []) + LOOKAHEAD.get(subj, []) + LOOKAHEAD["general"]
+    act = st.get("action")
+    if st.get("self_role"):                      # the user is the worker: the other side's moves are a client's, not an institution's
+        pools = LOOKAHEAD["staff"]
+    else:
+        pools = LOOKAHEAD.get(f"{subj}/{act}", []) + LOOKAHEAD.get(f"*/{act}", [])
+        pools += LOOKAHEAD["person"] if st.get("party") == "person" else LOOKAHEAD.get(subj, [])
+    pools = pools + LOOKAHEAD["general"]
     have = set((st.get("facts") or {}).get("evidence") or [])
     used = st.setdefault("ahead_used", [])
     for lid, ru, kz, skip in pools:
@@ -961,11 +1034,11 @@ def _answer_topic(st, topic, text, lang) -> dict:
     _fill_slots(st, text, lang, topic)
     st["topic"], st["stage"] = topic, "asked"
     hits = _norms_for(topic, text, lang)
-    bridge = _bridge_for(topic, st.get("action"))
+    bridge = _bridge_for(topic, st.get("action"), st)
     st["bridge"] = [topic, st.get("action")] if bridge else None
     if bridge:                                       # the bridge's articles go first; scenario points kept where they coincide
         by_art = {(h["code"], h["num"]): h for h in hits}
-        pinned = [by_art.get((c, n)) or unit_in_article(c, n, text, lang) for c, n in bridge[0]]
+        pinned = [(by_art.get(a[:2]) if len(a) == 2 else None) or unit_in_article(*a[:2], text, lang, *a[2:]) for a in bridge[0]]
         pinned = [h for h in pinned if h]
         keys = {(h["code"], h["num"]) for h in pinned}
         hits = (pinned + [h for h in hits if (h["code"], h["num"]) not in keys])[:3]
@@ -1004,7 +1077,10 @@ def _answer_free(st, text, lang) -> dict:
     return _say(st, reply, cards, _offer_opts(["eotinish", "other"], lang))
 
 
-def unit_in_article(code: str, num: str, query: str, lang: str):
+LONG_ARTICLE = 6                                 # more sub-points than this: default to п. 1 without a clear match
+
+
+def unit_in_article(code: str, num: str, query: str, lang: str, label: str = None):
     """The live sub-point of a named article that best matches the user's words (bridges name articles, not points)."""
     if not db_ready():
         return None
@@ -1020,7 +1096,14 @@ def unit_in_article(code: str, num: str, query: str, lang: str):
     if not rows:
         return None
     want = set(tokens(query))                   # the user's own words only: synonyms would drag in side points
-    best = max(rows, key=lambda r: (len(want & set(tokens(r[9] + " " + r[4]))), -rows.index(r)))
+    pinned = [r for r in rows if label and r[3] == label]
+    if pinned:
+        best = pinned[0]
+    else:
+        score = {r[0]: len(want & set(tokens(r[4]))) for r in rows}
+        best = max(rows, key=lambda r: (score[r[0]], -rows.index(r)))
+        if len(rows) > LONG_ARTICLE and score[best[0]] < 2:   # no explicit match in a long list: the start of the article
+            best = rows[0]
     return {"uid": best[0], "code": best[1], "kind": best[2], "label": best[3], "text": best[4], "url": best[5], "phrase": best[6],
             "amend": best[7], "num": best[8], "title": best[9], "article_url": best[10], "amended": best[11], "score": 0.0}
 
@@ -1043,7 +1126,7 @@ def _archive(st):
         arc.append({"topic": st.get("topic"), "subject": st.get("subject"), "action": st.get("action"), "ts": int(time.time())})
         del arc[:-5]
     st.update(mode="sos", topic=None, subject=None, action=None, who=None, facts={}, stage="listen", last_norms=[], bridge=None,
-              emotion=None)
+              emotion=None, self_role=None, party=None)
 
 
 def _who(st, lang):
@@ -1100,15 +1183,30 @@ def _personal_steps(st, lang, route):
     return [s1, s2, s3]
 
 
-def _bridge_for(subject, action):
-    return (BRIDGES.get((subject, action)) or BRIDGES.get((subject, None))
-            or (BRIDGES.get((None, action)) if subject not in S else None))
+def _bridge_for(subject, action, st=None):
+    """Norms + where to go, by [party status x action]: the user as a victim worker, a private person, a named sphere,
+    then the generic action bridge routed to the offender's organisation."""
+    st = st or {}
+    if st.get("self_role") and action in ("insult", "violence", "threat"):
+        arts, route = STAFF_VICTIM.get("medical" if st["self_role"] == "medical" else None)
+        if action != "insult":
+            arts = [a for a in GENERIC[action] if a not in arts] + [a for a in arts if a[1] != "131"]
+            route = (ACT_ROUTE[action][0] + "; " + route[0], ACT_ROUTE[action][1] + "; " + route[1])
+        return arts[:3], route
+    if st.get("party") == "person" and action in GENERIC:
+        r = ACT_ROUTE.get(action)
+        return GENERIC[action], (((r[0] + "; ") if r else "") + PERSON_ROUTE[0], ((r[1] + "; ") if r else "") + PERSON_ROUTE[1])
+    b = BRIDGES.get((subject, action)) or BRIDGES.get((subject, None))
+    if b or subject in S or action not in GENERIC:
+        return b
+    r, org = ACT_ROUTE.get(action), ORG_ROUTE.get(subject, ORG_DEFAULT)
+    return GENERIC[action], (((r[0] + "; параллельно — ") if r else "") + org[0], ((r[1] + "; қатар — ") if r else "") + org[1])
 
 
 def _bridge_cards(bridge, text, lang):
     out = []
-    for code, num in (bridge[0] if bridge else []):
-        h = unit_in_article(code, num, text, lang)
+    for a in (bridge[0] if bridge else []):
+        h = unit_in_article(a[0], a[1], text, lang, *a[2:])
         if h:
             out.append(h)
     return out
@@ -1117,7 +1215,11 @@ def _bridge_cards(bridge, text, lang):
 def _fill_slots(st, text, lang, subject=None):
     st["subject"] = subject or st.get("subject")
     st["action"] = detect_act(text) or st.get("action")
-    st["who"] = extract_who(text, st["subject"]) or st.get("who")
+    me = SELF_ROLE.search(norm_text(text))
+    if me:
+        st["self_role"] = "medical" if _MED_ROLE.search(me.group(1)) else "staff"
+    st["who"] = extract_who(SELF_ROLE.sub(" ", norm_text(text)) if me else text, st["subject"]) or st.get("who")
+    st["party"] = "person" if st.get("who") and _PERSON.match(st["who"]) else ("org" if st.get("who") else st.get("party"))
     st["facts"] = merge_facts(st.get("facts"), extract_facts(text, lang))
 
 
@@ -1126,7 +1228,7 @@ def _answer_universal(st, text, subject, lang) -> dict:
     (legal bridges first, then FTS5 over all six codes). Never borrows another scenario's template."""
     _fill_slots(st, text, lang, subject or "general")
     st.update(mode="sos", topic=None, stage="universal")
-    bridge = _bridge_for(st["subject"], st["action"])
+    bridge = _bridge_for(st["subject"], st["action"], st)
     st["bridge"] = [st["subject"], st["action"]] if bridge else None
     hits = _bridge_cards(bridge, text, lang)
     seen = {h["article_url"] for h in hits}
@@ -1167,7 +1269,7 @@ def _answer_next(st, text, lang) -> dict:
     _fill_slots(st, text, lang)
     new_ev = [e for e in st["facts"].get("evidence", []) if e not in before]
     who, act = _who(st, lang), st.get("action")
-    bridge = _bridge_for(st.get("subject"), act) if st.get("subject") else None
+    bridge = _bridge_for(st.get("subject"), act, st) if st.get("subject") else None
     route = bridge[1] if bridge else ("руководителю организации или в уполномоченный орган через eOtinish",
                                       "ұйым басшысына немесе уәкілетті органға eOtinish арқылы")
     refs = {c["code"] + c["num"]: c["ref"] for c in st.get("last_norms", [])}
