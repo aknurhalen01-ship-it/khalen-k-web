@@ -20,6 +20,7 @@
   topic at any moment.
 State is a JSON-able dict, encrypted by crypto_state.py; texts arrive already passed through scrub_pii.
 """
+import json
 import os
 import re
 import sqlite3
@@ -341,7 +342,7 @@ OFFER = {
 SUBJECTS = {
     "consumer": r"продав|магазин|кассир|товар|покупк|покупател|маркетплейс|\bчек\b|сатушы|дүкен|тауар",
     "police": r"полиц|патрул|гаишник|участков|инспектор|протокол|штраф|задержал|задержан|айыппұл|хаттама",
-    "salary": r"зарплат|заработн|работодател|начальник|уволил|увольн|отпускн|жалақы|еңбекақы|жұмыс беруші|жұмыстан",
+    "salary": r"зарплат|заработн|работодател|начальник|уволил|увольн|выгнал\w* с работ|отпускн|жалақы|еңбекақы|жұмыс беруші|жұмыстан",
     "akimat": r"акимат|аким\b|госорган|гос\.? орган|министерств|чиновник|управлени\w* (образ|земел|жкх|соц)|eotinish|е-?отиниш|"
               r"отписк|әкімдік|мемлекеттік орган|жолданым",
     "alimony": r"алимент|развод|бывш\w* (муж|жена)|ажырас|бала\w* асырау",
@@ -405,10 +406,10 @@ ACTS = [
      ("небрежность", "салғырттық"),
      ("Сочувствую — когда страдает здоровье из-за чужой небрежности, это особенно тяжело. Закон даёт способы это оспорить.",
       "Түсінемін — біреудің салғырттығынан денсаулық зардап шекканда өте ауыр. Заң мұны дауласудың жолдарын береді.")),
-    ("dismissal", r"уволил|уволили|увольня|незаконн\w* увольн|сократил|по собственному|жұмыстан шығар", ("незаконное увольнение", "заңсыз жұмыстан шығару"),
+    ("dismissal", r"уволил|уволили|увольня|выгнал\w* с работ|незаконн\w* увольн|сократил|по собственному|жұмыстан шығар", ("незаконное увольнение", "заңсыз жұмыстан шығару"),
      ("Увольнение — это всегда удар, особенно когда оно несправедливое. Важно действовать быстро: сроки здесь короткие.",
       "Жұмыстан шығару — әрқашан соққы. Тез әрекет ету маңызды: мерзімдер қысқа.")),
-    ("delay", r"задерж|не плат|не выплач|не заплат|кешіктір|төлемей", ("задержка выплаты", "төлемді кешіктіру"),
+    ("delay", r"задерж|не плат|не выплач|не заплат|без расчета|не рассчитал|не дали расчет|кешіктір|төлемей", ("задержка выплаты", "төлемді кешіктіру"),
      ("Понимаю, как это выматывает — ждать своих же денег. Вы ничего не просите сверх положенного.",
       "Өз ақшаңызды күту қаншалықты шаршататынын түсінемін. Сіз артық ештеңе сұрап отырған жоқсыз.")),
     ("fine", r"штраф|протокол|айыппұл|хаттама", ("штраф / протокол", "айыппұл / хаттама"),
@@ -460,6 +461,11 @@ def detect(text: str):
         if n > score:
             best, score = name, n
     return best
+
+
+def detect_acts(text: str) -> list:
+    low = norm_text(text)
+    return [name for name, rx, label, words in ACTS if re.search(rx, low)]
 
 
 def detect_act(text: str):
@@ -672,18 +678,124 @@ REACT = {
          "Сабырмен анықтайық: құқығыңыз ойлағаныңыздан көп."),
     ],
 }
+# intensity 1: the same states, said gently (intensity 2 uses REACT above)
+REACT_MILD = {
+    "fear": [("Понимаю, что ситуация тревожит. Разберём спокойно, что можно сделать.",
+              "Жағдай алаңдататынын түсінемін. Не істеуге болатынын сабырмен қарастырайық."),
+             ("Беспокойство понятно — у закона здесь есть ясные ответы.", "Алаңдауыңыз түсінікті — заңда бұған нақты жауап бар.")],
+    "despair": [("Понимаю, что это уже утомило. Давайте сдвинем дело с места — по шагам.",
+                 "Бұл әбден мезі еткенін түсінемін. Істі қадамдап алға жылжытайық."),
+                ("Когда дело тянется, руки опускаются — понимаю. Но рычаги есть, покажу какие.",
+                 "Іс созылғанда қол жуғың келеді — түсінемін. Бірақ тетіктер бар, көрсетейін.")],
+    "anger": [("Понимаю ваше недовольство — разберёмся, что здесь можно требовать.",
+               "Наразылығыңызды түсінемін — мұнда не талап етуге болатынын анықтайық."),
+              ("Да, так быть не должно. Давайте превратим это в чёткие требования.",
+               "Иә, бұлай болмауы керек. Мұны нақты талаптарға айналдырайық.")],
+    "confusion": [("Понимаю, тут легко запутаться. Разложу по шагам — куда и в каком порядке.",
+                   "Мұнда шатасу оңай. Қайда және қандай ретпен — қадамдап түсіндірейін."),
+                  ("Ничего страшного — это действительно запутанно. Начнём с главного.",
+                   "Ештеңе етпейді — бұл шынымен күрделі. Бастысынан бастайық.")],
+}
+# calm tones: a clear, friendly expert partner — no sympathy, no drama
+TONE = {
+    "neutral_consult": [("Давайте по порядку — что сделать и на какие нормы опереться.",
+                         "Ретімен қарастырайық — не істеу керек және қандай нормаларға сүйену керек."),
+                        ("Вот как это устроено по законам РК — коротко и по делу.",
+                         "ҚР заңдары бойынша бұл былай реттеледі — қысқа әрі нақты."),
+                        ("Расскажу, как оформить всё правильно с первого раза.",
+                         "Бәрін бірінші реттен дұрыс ресімдеу жолын айтайын.")],
+    "positive_goal": [("Хороший, взвешенный подход — решить вопрос без конфликта и заранее. Подскажу, как закрепить всё так, чтобы потом не было споров.",
+                       "Мәселені жанжалсыз және алдын ала шешу — салмақты тәсіл. Кейін дау болмайтындай қалай бекіту керегін айтайын."),
+                      ("Правильно, что думаете об этом заранее: ошибки проще предупредить, чем исправлять. Ниже — шаги и нормы.",
+                       "Бұл туралы алдын ала ойлағаныңыз дұрыс: қатенің алдын алу оны түзетуден оңай. Төменде — қадамдар мен нормалар."),
+                      ("Отличный настрой. Главное — закрепить договорённости на бумаге: так они защищают обе стороны.",
+                       "Жақсы бастама. Ең бастысы — келісімдерді қағазға түсіру: сонда олар екі тарапты да қорғайды.")],
+}
+GATED = ("Это похоже на цитату из закона — разберу, что она значит на практике.",
+         "Бұл заңнан алынған дәйексөзге ұқсайды — оның іс жүзінде нені білдіретінін түсіндірейін.")
+# complaint verbs: a calm message with one of these is still a dispute, not a consultation
+_PROBLEM = re.compile(r"(?<!\w)(нагруб|нахамил|оскорб|унизил|обозвал|накричал|уволил|выгнал|угрожа|запугива|названива|списал|"
+                      r"арестова|заблокирова|затопил|залил|повредил|разбил|ударил|избил|обманул|развел|выгоня|выселя|занизил|"
+                      r"заставля|задержива|отказал|не (плат|выплач|верн|возвраща|отвеча|принима|ремонтиру|дела|отда))")
 SAFETY = ("Если угрожают вашей жизни или здоровью прямо сейчас — звоните 102.",
           "Қазір өміріңізге не денсаулығыңызға қауіп төнсе — 102-ге қоңырау шалыңыз.")
 
 
-def detect_emotion(text: str):
+# ---------------------------------------------------------------- tone: the emotion-pragmatic lexicon (build_lexicon.py)
+LEXICON_PATHS = [os.environ.get("EMOTION_LEXICON", ""), os.path.join(os.path.dirname(CODES_DB), "emotion_lexicon.json"),
+                 os.path.join(os.path.dirname(os.path.abspath(__file__)), "emotion_lexicon.json")]
+NEG_TONES = ("fear", "despair", "anger", "confusion")          # order = priority on a tie
+CALM_TONES = ("neutral_consult", "positive_goal")
+
+
+def _load_lexicon():
+    """Once at import: stems -> category, markers -> one compiled regex per (category, weight). Missing file: built-in EMOTIONS."""
+    for path in LEXICON_PATHS:
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            stems = {st: c for c, lst in d["stems"].items() for st in lst}
+            marks = {}
+            for c, items in d["markers"].items():
+                by_w = {}
+                for pat, w in items:
+                    whole = pat.endswith("$")
+                    by_w.setdefault(int(w), []).append(re.escape(pat.rstrip("$")) + (r"(?!\w)" if whole else ""))
+                marks[c] = [(re.compile(r"(?<!\w)(?:" + "|".join(v) + ")"), w) for w, v in by_w.items()]
+            return stems, marks
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return {}, {}
+
+
+LEX_STEMS, LEX_MARKS = _load_lexicon()
+# Noise Gate: a dry quote of a statute with no live first-person speech gets no emotional reaction at all
+_LEGAL_QUOTE = re.compile(r"наказыва|влеч[её]т|влекут|настоящ\w+ (стать|кодекс)|месячных расчетных|(?<!\w)мрп(?!\w)|в случаях:|"
+                          r"част\w+ (перв|втор|трет)|(?<!\w)ст\.\s*\d|стать[яи] \d+|жазаланады|айлық есептік|осы (бап|кодекс)")
+_FIRST_PERSON = re.compile(r"(?<!\w)(я|меня|мне|мной|мой|моя|мою|мои|моего|моей|мы|нас|нам|наш\w*|мен|маған|мені|менің|"
+                           r"біз|бізге|бізді|біздің)(?!\w)")
+_ACUTE = re.compile(r"!{2,}|(?<!\w)(очень|сильно|невыносим\w*|больше не могу|трясет|в ужасе|қатты|әбден)(?!\w)")
+
+
+def tone_scores(text: str) -> dict:
     low = norm_text(text)
-    best, score = None, 0
-    for name, rx in EMOTIONS:                    # order = priority on a tie
-        n = len(re.findall(rx, low))
-        if n > score:
-            best, score = name, n
-    return best
+    sc = dict.fromkeys(NEG_TONES + CALM_TONES, 0)
+    if not LEX_MARKS:                                            # no lexicon file: the built-in regexes, weight 2
+        for name, rx in EMOTIONS:
+            sc[name] += 2 * len(re.findall(rx, low))
+        return sc
+    for c, rxs in LEX_MARKS.items():
+        for rx, w in rxs:
+            sc[c] += w * len(rx.findall(low))
+    for t in tokens(text):
+        c = LEX_STEMS.get(t)
+        if c:
+            sc[c] += 1
+    return sc
+
+
+def detect_tone(text: str):
+    """(tone, intensity 0|1|2, gated). Tones: neutral_consult (default), positive_goal, confusion, anger, fear, despair."""
+    low = norm_text(text)
+    if _LEGAL_QUOTE.search(low) and not _FIRST_PERSON.search(low):
+        return "neutral_consult", 0, True
+    sc = tone_scores(text)
+    neg = max(NEG_TONES, key=lambda c: (sc[c], -NEG_TONES.index(c)))
+    if sc[neg] >= 2:
+        tone, score = neg, sc[neg]
+    elif sc["positive_goal"] >= 2 and sc["positive_goal"] >= sc["neutral_consult"]:
+        tone, score = "positive_goal", sc["positive_goal"]
+    else:
+        return "neutral_consult", 0, False
+    return tone, 2 if score >= 4 or (score >= 3 and _ACUTE.search(low)) else 1, False
+
+
+def detect_emotion(text: str):
+    """The negative emotional state of the message (fear / despair / anger / confusion) or None."""
+    tone = detect_tone(text)[0]
+    return tone if tone in NEG_TONES else None
 
 
 def _pick(st, key, pool):
@@ -701,28 +813,33 @@ def _pick(st, key, pool):
 
 
 def react(st, text, lang, fallback=None) -> str:
-    """Words of support: the emotion of the message first, then the act (insult, delay …), then neutral."""
-    emo = detect_emotion(text)
-    st["emotion"] = emo
-    if emo:
-        out = L(lang, *_pick(st, emo, REACT[emo]))
-        if emo == "fear" or st.get("action") in ("threat", "violence"):
+    """The opening words, by tone: a negative state (gentle at intensity 1, warm at 2), then the act (insult, delay …),
+    else the calm tones — an expert partner (neutral_consult) or constructive and preventive (positive_goal)."""
+    tone, inten, gated = detect_tone(text)
+    st["tone"], st["intensity"] = tone, inten
+    st["emotion"] = tone if tone in NEG_TONES else None
+    if gated:
+        return L(lang, *GATED)
+    if tone in NEG_TONES:
+        out = L(lang, *_pick(st, f"{tone}{inten}", (REACT if inten >= 2 else REACT_MILD)[tone]))
+        if (tone == "fear" and inten >= 2) or st.get("action") in ("threat", "violence"):
             out += " " + L(lang, *SAFETY)
         return out
-    if fallback:
-        return L(lang, *fallback)
-    words = act_info(st.get("action"))[1]
-    return L(lang, *words) if words else L(lang, *_pick(st, "neutral", REACT["neutral"]))
+    if st.get("action") or (fallback and _PROBLEM.search(norm_text(text))):
+        if fallback:
+            return L(lang, *fallback)
+        return L(lang, *act_info(st.get("action"))[1])
+    return L(lang, *_pick(st, tone, TONE[tone]))
 
 
 # active mirroring: the core of the situation in the user's own words — who / what they did / where / how long / how much
 _VERB = re.compile(r"\b((?:не\s+)?(?:нагруб|нахамил|хамит|оскорб|унизил|обозвал|накричал|кричит|плат|выплач|задерживa?|задержива|"
                    r"уволил|увольня|сократил|отказ|угрожа|запугива|звон|названива|пиш|списал|снял|арестова|заблокирова|затопил|"
-                   r"залил|повредил|разбил|ударил|избил|врезал|оштрафова|выписал|обманул|развел|начисля|требу|выгоня|выселя|"
+                   r"залил|повредил|разбил|ударил|избил|врезал|выгнал|оштрафова|выписал|обманул|развел|начисля|требу|выгоня|выселя|"
                    r"шум|не вернул|не возвраща|не отвеча|не принима|не ремонтиру|не дела|занизил|заставля)\w*)", re.I)
 _OBJ = re.compile(r"^\s*(?:(?:мой|моя|мою|мои|моим|моих|моего|моей|наш\w*)\s+)?(зарплат\w*|деньг\w*|долг\w*|сч[её]т\w*|карт\w*|"
                   r"квартир\w*|машин\w*|товар\w*|пособи\w*|штраф\w*|выплат\w*|крыш\w*|кровл\w*|подъезд\w*|лифт\w*|отоплени\w*|"
-                  r"в квартир\w*|написать (?:заявление )?по собственному(?: желанию)?|меня|мне|нам|нас|родственник\w*|на работе|ночью|по ночам)",
+                  r"в квартир\w*|с работы|написать (?:заявление )?по собственному(?: желанию)?|меня|мне|нам|нас|родственник\w*|на работе|ночью|по ночам)",
                   re.I)
 _SPAN = re.compile(r"\b(?:уже\s+)?полгода\b|\b(уже\s+)?(\d+|один|одну|два|две|три|четыре|пять|шесть|несколько|полгода|полтора)\s*"
                    r"(дн\w*|недел\w*|месяц\w*|год\w*|лет)\b", re.I)
@@ -1203,6 +1320,26 @@ def _bridge_for(subject, action, st=None):
     return GENERIC[action], (((r[0] + "; параллельно — ") if r else "") + org[0], ((r[1] + "; қатар — ") if r else "") + org[1])
 
 
+def _with_secondary(bridge, subject, primary, text):
+    """Several acts in one message: keep two norms of the main bridge, add the first norm of each other act
+    (its sphere bridge or the generic one) and the police part of the route (threats, violence)."""
+    if not bridge:
+        return bridge
+    arts, route, added = list(bridge[0][:2]), bridge[1], False
+    for a in detect_acts(text):
+        if a == primary:
+            continue
+        b2 = BRIDGES.get((subject, a))
+        art = b2[0][0] if b2 else (GENERIC[a][0] if a in GENERIC else None)
+        if art and art[:2] not in {x[:2] for x in arts} and art[:2] not in {x[:2] for x in bridge[0]}:
+            arts.append(art)
+            added = True
+            r = ACT_ROUTE.get(a)
+            if r:
+                route = (route[0] + "; " + r[0], route[1] + "; " + r[1])
+    return (arts[:4], route) if added else bridge
+
+
 def _bridge_cards(bridge, text, lang):
     out = []
     for a in (bridge[0] if bridge else []):
@@ -1228,7 +1365,7 @@ def _answer_universal(st, text, subject, lang) -> dict:
     (legal bridges first, then FTS5 over all six codes). Never borrows another scenario's template."""
     _fill_slots(st, text, lang, subject or "general")
     st.update(mode="sos", topic=None, stage="universal")
-    bridge = _bridge_for(st["subject"], st["action"], st)
+    bridge = _with_secondary(_bridge_for(st["subject"], st["action"], st), st["subject"], st["action"], text)
     st["bridge"] = [st["subject"], st["action"]] if bridge else None
     hits = _bridge_cards(bridge, text, lang)
     seen = {h["article_url"] for h in hits}
@@ -1306,8 +1443,138 @@ def _answer_next(st, text, lang) -> dict:
     return _say(st, reply, None, _offer_opts(opts, lang))
 
 
+_QUESTION = re.compile(r"\?|(?<!\w)(как|какие|какой|какая|каков\w*|можно ли|нужно ли|надо ли|сколько|что нужно|куда|где|"
+                       r"қалай|қандай|қанша|қайда)(?!\w)")
+# (intent regex, articles [code, num(, pinned point)], 3 steps, «на шаг вперёд»); articles checked in codes_rk.db
+CONSULT = {
+    "alimony_agreement": (
+        r"алимент\w*.*(договор|соглашен|мирно|добровольн|закрепит|оформит)|(договор|соглашен|мирно|добровольн)\w*.*алимент|"
+        r"алимент\w*.*келіс|келіс\w*.*алимент",
+        [("kobs", "157"), ("kobs", "158"), ("kobs", "160")],
+        [("Согласуйте условия: размер (доля дохода или твёрдая сумма), срок и способ выплаты, индексацию, кто и как участвует "
+          "в дополнительных расходах на ребёнка.",
+          "Шарттарды келісіңіз: мөлшері (табыстың үлесі не тұрақты сома), төлеу мерзімі мен тәсілі, индексациясы, баланың қосымша "
+          "шығыстарына кім және қалай қатысатыны."),
+         ("Оформите соглашение письменно: у нотариуса, у медиатора или через адвокатов — эти формы прямо названы в ст. 158 КоБС РК. "
+          "Устная договорённость ребёнка не защищает.",
+          "Келісімді жазбаша ресімдеңіз: нотариуста, медиаторда не адвокаттар арқылы — бұл нысандар Неке және отбасы туралы "
+          "кодекстің 158-бабында тікелей аталған. Ауызша уағдаластық баланы қорғамайды."),
+         ("Условия не должны существенно ущемлять интересы ребёнка — иначе соглашение могут признать недействительным (ст. 160 КоБС РК); "
+          "в одностороннем порядке отказаться от него или изменить его нельзя (ст. 159).",
+          "Шарттар баланың мүддесін елеулі түрде бұзбауы керек — әйтпесе келісім жарамсыз деп танылуы мүмкін (160-бап); одан біржақты "
+          "бас тартуға не оны біржақты өзгертуге болмайды (159-бап).")],
+        ("Если выплаты потом прекратятся или станут нерегулярными, без письменного соглашения придётся начинать с иска в суд — "
+         "поэтому не откладывайте оформление, даже если сейчас всё хорошо.",
+         "Төлем кейін тоқтаса не тұрақсыз болса, жазбаша келісімсіз сотқа талап арыздан бастауға тура келеді — қазір бәрі жақсы "
+         "болса да, ресімдеуді кейінге қалдырмаңыз.")),
+    "divorce_mutual": (
+        r"(развод|развест|расторж\w* брак|ажырас)\w*.*(обоюдн|взаимн|соглас|мирно|келіс)|(обоюдн|взаимн|соглас|мирно|келіс)\w*.*"
+        r"(развод|развест|расторж\w* брак|ажырас)",
+        [("kobs", "17", "1."), ("kobs", "19", "2.")],
+        [("Если общих несовершеннолетних детей нет, вы оба согласны и нет имущественных претензий друг к другу — брак расторгается "
+          "в регистрирующем органе, без суда (п. 1 ст. 17 КоБС РК).",
+          "Ортақ кәмелетке толмаған балаларыңыз болмаса, екеуіңіз де келіссеңіз және бір-біріңізге мүліктік талап болмаса — неке "
+          "тіркеуші органда, сотсыз бұзылады (17-баптың 1-тармағы)."),
+         ("Если есть общие несовершеннолетние дети — только через суд, даже при обоюдном согласии (п. 2 ст. 19 КоБС РК). "
+          "Понадобятся удостоверения личности, свидетельство о браке и свидетельства о рождении детей.",
+          "Ортақ кәмелетке толмаған балалар болса — екі жақ келіссе де, тек сот арқылы (19-баптың 2-тармағы). Жеке куәліктер, неке "
+          "туралы куәлік және балалардың туу туралы куәліктері қажет."),
+         ("Договоритесь заранее, с кем остаются дети, об алиментах и разделе имущества — оформленное соглашение (у нотариуса "
+          "или медиатора) ускоряет процесс и снимает поводы для споров.",
+          "Балалардың кіммен қалатынын, алиментті және мүлік бөлуді алдын ала келісіңіз — ресімделген келісім (нотариуста не "
+          "медиаторда) процесті тездетіп, дауға себеп қалдырмайды.")],
+        ("Даже при мирном разводе спор чаще всего возникает позже — о квартире или алиментах. Закрепите договорённости письменно "
+         "до подачи заявления, а не после.",
+         "Бейбіт ажырасуда да дау көбіне кейін — пәтер не алимент туралы туындайды. Уағдаластықты өтініш бергенге дейін жазбаша "
+         "бекітіңіз.")),
+    "loan": (
+        r"расписк|в долг|(?<!\w)займ|(?<!\w)заем|қарызға|қолхат",
+        [("gk", "716", "2."), ("gk", "715", "1.")],
+        [("Пусть расписку пишет от руки сам заёмщик: кто и у кого берёт деньги (ФИО, данные удостоверения личности), сумма цифрами "
+          "и прописью, слова «получил(а) в долг», срок возврата, дата и подпись.",
+          "Қолхатты қарыз алушының өзі қолмен жазсын: кім кімнен ақша алады (аты-жөні, жеке куәлік деректері), сома цифрмен және "
+          "жазбаша, «қарызға алдым» деген сөздер, қайтару мерзімі, күні мен қолы."),
+         ("Надёжнее передавать деньги переводом с назначением «заём по расписке от …» — так факт передачи легко доказать; "
+          "при наличных отметьте в расписке, что деньги получены полностью.",
+          "Ақшаны «… күнгі қолхат бойынша қарыз» деген белгімен аударған сенімдірек — сонда беру фактісін дәлелдеу оңай; "
+          "қолма-қол болса, қолхатта ақшаның толық алынғанын көрсетіңіз."),
+         ("Расписка заёмщика — надлежащая письменная форма договора займа (п. 2 ст. 716 ГК РК). Вознаграждение, неустойку и "
+          "возврат частями пропишите прямо; оригинал храните у себя.",
+          "Қарыз алушының қолхаты — қарыз шартының тиісті жазбаша нысаны (ҚР АК 716-бабының 2-тармағы). Сыйақыны, тұрақсыздық "
+          "айыбын және бөліп қайтаруды тікелей жазыңыз; түпнұсқасын өзіңізде сақтаңыз.")],
+        ("Заёмщик может позже сказать, что денег не получал или это был подарок, — поэтому нужна формулировка «получил(а) в долг … "
+         "обязуюсь вернуть до …», а не просто сумма и подпись.",
+         "Қарыз алушы кейін ақша алмадым немесе бұл сыйлық болды деуі мүмкін — сондықтан жай сома мен қол емес, «қарызға алдым … "
+         "дейін қайтаруға міндеттенемін» деген тұжырым керек.")),
+}
+CONSULT_STEPS = [
+    ("Любую договорённость оформляйте письменно: стороны, предмет, суммы и сроки, дата и подписи; экземпляр — у каждой стороны.",
+     "Кез келген уағдаластықты жазбаша ресімдеңіз: тараптар, мәні, сомалар мен мерзімдер, күні мен қолдары; әр тарапта бір данадан."),
+    ("Сверьтесь с нормами ниже — в карточке точная цитата; если суммы или последствия серьёзные, покажите документ нотариусу "
+     "или юристу до подписания.",
+     "Төмендегі нормалармен салыстырыңыз — карточкада нақты дәйексөз бар; сомалар не салдары елеулі болса, қол қоймас бұрын "
+     "құжатты нотариусқа не заңгерге көрсетіңіз."),
+    ("Сохраняйте подтверждения исполнения — переводы, акты, расписки: если возникнет спор, они решат дело.",
+     "Орындалғанын растайтын құжаттарды — аударымдар, актілер, қолхаттарды сақтаңыз: дау туса, солар шешеді."),
+]
+CONSULT_AHEAD = ("Частая ошибка — договориться устно и ничего не подписать: любую договорённость фиксируйте письменно, с датой "
+                 "и подписями обеих сторон.",
+                 "Жиі кездесетін қате — ауызша келісіп, ештеңеге қол қоймау: кез келген уағдаластықты күні мен екі тараптың "
+                 "қолы қойылып жазбаша бекітіңіз.")
+
+
+def consult_intent(text: str):
+    low = norm_text(text)
+    for name, (rx, *_rest) in CONSULT.items():
+        if re.search(rx, low):
+            return name
+    return None
+
+
+def _answer_consult(st, text, intent, subject, lang) -> dict:
+    """A calm question (how to draw up, which documents, how to secure an agreement): an expert partner's checklist,
+    norms that pass the gate and one preventive «на шаг вперёд» — no sympathy, no complaint route."""
+    _fill_slots(st, text, lang, subject)
+    st.update(mode="sos", topic=None, stage="consult", subject=None, bridge=None)   # a question, not a dispute
+    hello = react(st, text, lang)
+    if intent:
+        _rx, arts, steps, ahead = CONSULT[intent]
+        hits = [h for h in (unit_in_article(a[0], a[1], text, lang, *a[2:]) for a in arts) if h]
+    else:
+        steps, ahead = CONSULT_STEPS, CONSULT_AHEAD
+        b = BRIDGES.get((subject, None)) if subject else None
+        hits = _bridge_cards(b, text, lang)
+        seen = {h["article_url"] for h in hits}
+        for h in search_units(text, None, lang, k=6):
+            if len(hits) >= 3:
+                break
+            if h["article_url"] not in seen and confident(h, text, 2):
+                seen.add(h["article_url"])
+                hits.append(h)
+    cards = [norm_card(h, lang) for h in hits]
+    st["last_norms"] = cards
+    if not cards and not intent:
+        return _say(st, hello + "\n\n" + L(lang, "Чтобы ответить точно, уточните, пожалуйста: о каком документе или действии речь — "
+                                                 "договор, заявление, регистрация, наследство? И кто участвует: частное лицо, ИП или организация?",
+                                           "Нақты жауап беру үшін нақтылаңызшы: қандай құжат не әрекет туралы — шарт, өтініш, тіркеу, мұра? "
+                                           "Кім қатысады: жеке тұлға, ЖК не ұйым?"), None, _offer_opts(["other"], lang))
+    reply = (hello + "\n\n" + L(lang, "Как сделать правильно:", "Қалай дұрыс жасау керек:") + "\n"
+             + "\n".join(f"{i}. {L(lang, *x)}" for i, x in enumerate(steps, 1))
+             + "\n\n" + L(lang, "↪ На шаг вперёд (к чему быть готовым): ", "↪ Бір қадам алда (неге дайын болу керек): ") + L(lang, *ahead)
+             + ("\n\n" + L(lang, "Нормы с точной цитатой — ниже; кнопка подсветит нужный пункт на Әділет.",
+                             "Нақты дәйексөзі бар нормалар — төменде; түйме Әділетте қажетті тармақты белгілейді.") if cards else ""))
+    return _say(st, reply, cards, _offer_opts(["other"], lang))
+
+
 def _triage(st, text, lang) -> dict:
+    tone, _inten, gated = detect_tone(text)
+    if gated:                                      # a pasted statute: find it, no emotional reaction
+        return _answer_free(st, text, lang)
     subject = detect(text)
+    if tone in CALM_TONES and not detect_act(text) and not _PROBLEM.search(norm_text(text)):
+        intent = consult_intent(text)
+        if intent or ((_QUESTION.search(norm_text(text)) or tone == "positive_goal") and subject not in S):
+            return _answer_consult(st, text, intent, subject, lang)
     if subject == "salary" and detect_act(text) == "dismissal":
         return _answer_universal(st, text, subject, lang)
     if subject in S:
