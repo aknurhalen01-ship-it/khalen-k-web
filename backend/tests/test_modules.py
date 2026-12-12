@@ -364,6 +364,13 @@ check("hub (v85): «/» = the hub in the modern look, the analyser in the classi
       and html.index('id="view-home"') < html.index('id="view-lawyer"') and 'id="eco"' in html
       and "safe('sos?view=active')" in web and "safe('victories?limit=100')" in web and "hubCount(" in web
       and "api('hub" not in web and 'html[data-ui="modern"] #view-lawyer > #eco { display:none; }' in css)
+_plain = ["eco.web.p2", "eco.apk.badge", "eco.apk.title", "law.aiTitle", "prog.sanitize", "prog.qualify", "prog.verify",
+          "reg.hashNote", "reset.lead", "sos.contactGone", "lock.verify", "p.methodGoogle", "sup.needContact", "res.saved",
+          "v.privacy"]
+_lines = [ln for ln in i18n.splitlines() if any(ln.startswith(f"  '{k}': {{") for k in _plain)]
+check("plain language (v86): the user-facing strings carry no jargon (Zero-PII, HMAC, SHA-256, «детерминированный», ПДн)",
+      len(_lines) == len(_plain) and not any(w in ln for ln in _lines
+                                                for w in ("Zero-PII", "Zero-Server", "HMAC", "SHA-256", "етерминир", "ПДн", "хеш")))
 check("CSP: no inline <script> code or style= attributes added",
       not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html) and " style=" not in html)
 
