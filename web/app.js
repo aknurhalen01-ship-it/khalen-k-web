@@ -685,7 +685,13 @@ function route() {
 }
 function showView(v) {
   for (const name of VIEWS) $('#view-' + name).hidden = name !== v;
-  $$('.tabs a').forEach((a) => a.classList.toggle('active', a.dataset.view === v));
+  $$('.tabs a, .bottombar a').forEach((a) => {
+    const on = a.dataset.view === v;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  $('#nav-more').classList.toggle('active', !$$('.bottombar a').some((a) => a.dataset.view === v));
+  setNavOpen(false);
   applySleep();                                    // during sleep mode only SOS / account stay open
   if (v === 'feed') loadFeed();
   if (v === 'sos') { showSos(); return; }        // keeps / restores its own scroll position
@@ -695,6 +701,46 @@ function showView(v) {
   window.scrollTo({ top: 0 });
 }
 window.addEventListener('hashchange', route);
+
+/* ---- the menu (look «modern»): ☰ in the header — on a wide screen full menu <-> strip of icons (remembered),
+   on a tablet it opens over the page; «More» in the bottom bar of a phone opens the whole menu as a sheet */
+const wideNav = () => matchMedia('(min-width: 1100px)').matches;
+function setNavOpen(open) {
+  document.documentElement.classList.toggle('nav-open', open);
+  $('#nav-scrim').hidden = !open;
+  $('#nav-more').setAttribute('aria-expanded', String(open));
+  $('#nav-burger').setAttribute('aria-expanded', String(open || (wideNav() && document.documentElement.dataset.nav !== 'rail')));
+}
+function renderNavRail() {
+  const rail = document.documentElement.dataset.nav === 'rail';
+  const b = $('#nav-collapse');
+  b.dataset.i18nAria = rail ? 'nav.expand' : 'nav.collapse';
+  b.setAttribute('aria-label', t(b.dataset.i18nAria));
+  b.title = t(b.dataset.i18nAria);
+  b.setAttribute('aria-pressed', String(rail));
+  $('#nav-burger').setAttribute('aria-expanded', String(wideNav() && !rail));
+}
+$('#nav-burger').addEventListener('click', () => {
+  if (wideNav() && window.KhalenUI) { window.KhalenUI.setNav(document.documentElement.dataset.nav !== 'rail'); renderNavRail(); }
+  else setNavOpen(!document.documentElement.classList.contains('nav-open'));
+});
+$('#nav-collapse').addEventListener('click', () => {
+  if (!window.KhalenUI) return;
+  window.KhalenUI.setNav(document.documentElement.dataset.nav !== 'rail');
+  renderNavRail();
+});
+$('#nav-more').addEventListener('click', () => setNavOpen(!document.documentElement.classList.contains('nav-open')));
+$('#nav-scrim').addEventListener('click', () => setNavOpen(false));
+$('.skip-link').addEventListener('click', (e) => {
+  e.preventDefault();
+  const main = document.querySelector('main');
+  main.setAttribute('tabindex', '-1');
+  main.focus();
+});
+$('#sidenav').addEventListener('click', (e) => { if (e.target.closest('a')) setNavOpen(false); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.documentElement.classList.contains('nav-open')) { setNavOpen(false); $('#nav-burger').focus(); }
+});
 // back / forward between clean addresses (no hash involved, so no hashchange)
 window.addEventListener('popstate', () => setTimeout(() => { if ((routeKey() || 'lawyer') !== (routedKey || 'lawyer')) route(); }, 0));
 
@@ -3270,7 +3316,7 @@ document.addEventListener('click', (e) => {
   if (!window.KhalenUI) return;
   const look = e.target.closest('[data-ui-set]'), theme = e.target.closest('[data-theme-set]');
   if (e.target.closest('#theme-toggle')) window.KhalenUI.setTheme(window.KhalenUI.get().theme === 'dark' ? 'light' : 'dark');
-  else if (look) window.KhalenUI.setMode(look.dataset.uiSet);
+  else if (look) { window.KhalenUI.setMode(look.dataset.uiSet); setNavOpen(false); }
   else if (theme) window.KhalenUI.setTheme(theme.dataset.themeSet);
   else return;
   renderUiControls();
@@ -3282,6 +3328,7 @@ function setLanguage(lang) {
   try { localStorage.setItem('khalen_lang', lang); } catch (_) { /* private mode */ }
   applyI18n();
   renderUiControls();
+  renderNavRail();
   // everything rendered from JS is drawn again in the new language
   setAuthMode(authMode);
   renderUser();
@@ -3746,7 +3793,7 @@ function renderSupportBadge() {
   $$('.sup-open .sup-dot').forEach((d) => { d.hidden = !forUser; d.textContent = forUser ? String(n) : ''; });
   $$('.sup-open').forEach((b) => b.setAttribute('aria-label', t('sup.open') + (forUser ? ` — ${t('sup.unread', { n })}` : '')));
   const admin = !!(user && user.is_admin && n > 0);
-  for (const id of ['#nav-me-badge', '#support-admin-badge']) {
+  for (const id of ['#nav-me-badge', '#support-admin-badge', '#nav-more-badge']) {
     $(id).hidden = !admin;
     $(id).textContent = admin ? String(n) : '';
   }
@@ -3965,6 +4012,7 @@ setInterval(async () => {
 /* ================================================================ init */
 applyI18n();
 renderUiControls();
+renderNavRail();
 setAuthMode('login');
 handleOAuthResult();
 handleSosResult();

@@ -340,7 +340,7 @@ check("look / theme: kept in localStorage only (no fetch / cookie), modern + lig
       and "'khalen_ui_mode'" in uijs and "'khalen_theme_' + ui" in uijs and "ui === 'classic' ? 'dark' : 'light'" in uijs)
 check("look / theme: switches in the header, the profile and the footer; CSS by html[data-ui] / [data-theme]",
       'id="theme-toggle"' in html and 'id="ui-settings"' in html and 'class="ui-mini"' in html
-      and html.count('data-ui-set="modern"') == 2 and html.count('data-ui-set="classic"') == 2
+      and html.count('data-ui-set="modern"') >= 2 and html.count('data-ui-set="classic"') >= 2
       and 'data-theme-set="light"' in html and 'data-theme-set="dark"' in html
       and 'html[data-ui="modern"] {' in css and 'html[data-ui="modern"][data-theme="dark"] {' in css
       and 'html[data-theme="dark"] {' in css and ":root:not([data-theme])" in css
@@ -351,13 +351,20 @@ check("ME (v83): table() labels the cells (cards on a narrow screen), no forced 
       and "white-space:nowrap; }" not in css[css.index("table.data th, table.data td {"):][:120]
       and "td::before { content:attr(data-label)" in css and "#view-me:not([hidden]) { display:grid;" in css
       and html.count('class="card span-2"') >= 5)
+check("navigation (v84): one menu (class tabs kept) with groups, side menu / strip / sheet in «modern», bottom bar of 5",
+      'class="tabs sidenav" id="sidenav"' in html and html.count('class="nav-group"') == 3
+      and 'id="bottombar"' in html and html[html.index('id="bottombar"'):html.index('</nav>', html.index('id="bottombar"'))].count('<a ') == 4
+      and 'id="nav-more"' in html and 'id="nav-burger"' in html and 'class="skip-link"' in html
+      and ".nav-group { display:contents; }" in css and "html[data-ui=\"modern\"] .tabs.sidenav {" in css
+      and "'khalen_nav_collapsed'" in uijs and "$$('.tabs a, .bottombar a')" in web
+      and 'body.asleep-open .bottombar a:not([data-view="sos"])' in css)
 check("CSP: no inline <script> code or style= attributes added",
       not re.search(r"<script(?![^>]*\b(src|type=\"application/ld\+json\"))[^>]*>", html) and " style=" not in html)
 
 # ---------------------------------------------------------------- 5. K-Ai APPK (Android) in final testing, as K-Chat
 appk = open(os.path.join(_paths.WEB, "kai", "appk", "index.html"), encoding="utf-8").read()
 nginx = open(os.path.join(_paths.WEB, "..", "deploy", "nginx", "khalen-app.conf"), encoding="utf-8").read()
-card = html[html.index('href="/kai/appk/"') - 120: html.index('href="/kai/appk/"') + 900]
+card = html[html.index('eco-dl-page" href="/kai/appk/"') - 120: html.index('eco-dl-page" href="/kai/appk/"') + 900]
 check("home: the K-Ai APPK card links to its description page with the same «In development · Soon» badge as K-Chat",
       "eco-dl-soon" in card and 'data-i18n="eco.apk.soon"' in card and "eco-apk-badge" not in html and "Android · APK" not in html, card)
 kc = html[html.index('href="/kchat/"') - 120: html.index('href="/kchat/"') + 900]

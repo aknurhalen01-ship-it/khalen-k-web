@@ -29,6 +29,8 @@
   }
 
   apply(read('khalen_ui_mode'));
+  /* the side menu on a wide screen: full (256 px) or a strip of icons — remembered, also before the first paint */
+  document.documentElement.setAttribute('data-nav', read('khalen_nav_collapsed') === '1' ? 'rail' : 'full');
 
   /* used by app.js (the switches in the header, the profile and the menu) */
   window.KhalenUI = {
@@ -40,6 +42,10 @@
       ui = ui === 'classic' ? 'classic' : 'modern';
       write('khalen_ui_mode', ui);
       apply(ui);
+    },
+    setNav: function (rail) {
+      write('khalen_nav_collapsed', rail ? '1' : '0');
+      document.documentElement.setAttribute('data-nav', rail ? 'rail' : 'full');
     },
     setTheme: function (theme) {
       var ui = document.documentElement.getAttribute('data-ui');
