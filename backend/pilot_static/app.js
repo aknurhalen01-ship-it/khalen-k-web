@@ -3,20 +3,22 @@
   "use strict";
   var LS_SID = "pilot.sid", LS_KEY = "pilot.key", LS_LANG = "pilot.lang";
   var T = {
-    ru: { tag: "Пилот · без ИИ", title: "Автономный помощник по АППК РК",
-      lead: "Тестовый полигон: проверка ответа госоргана и проект жалобы/иска по шаблонам — без ИИ и внешних сервисов. Не юридическая консультация.",
+    ru: { tag: "6 кодексов РК (Әділет) · без ИИ", title: "Законодательный SOS",
+      lead: "Расскажите, что случилось, — подскажу шаги и покажу точные нормы АППК, ГК, КоАП, Трудового кодекса, Кодекса о браке и семье и УК прямо из базы Әділет. Без ИИ и внешних сервисов. Не юридическая консультация.",
       privacy: "Личные данные скрываются до сохранения. История хранится бессрочно в зашифрованном виде; ключ есть только в этом браузере — без него запись не прочитать никому, включая сервер. Очистите данные браузера — история станет недоступна.",
-      label: "Сообщение", ph: "Напишите или вставьте текст…", send: "Отправить", clear: "Очистить историю",
+      label: "Сообщение", ph: "Например: продавец нагрубил при возврате товара", send: "Отправить", clear: "Очистить историю",
       sending: "Обрабатываю…", cleared: "История удалена.", confirm: "Удалить всю историю этого диалога с сервера? Отменить нельзя.",
       mismatch: "Ключ в этом браузере не подходит к сохранённой сессии. Начать новую?", err: "Ошибка: ", pii: "скрыто личных данных: ",
-      copy: "Копировать проект", copied: "Скопировано", draft: "Проект документа", art: "ст.", open: "Текст на adilet.zan.kz" },
-    kz: { tag: "Пилот · ЖИ-сыз", title: "ҚР ӘРПК бойынша автономды көмекші",
-      lead: "Сынақ алаңы: мемлекеттік орган жауабын тексеру және үлгілер бойынша шағым/талап қою жобасы — ЖИ-сыз және сыртқы сервистерсіз. Заң кеңесі емес.",
+      copy: "Копировать", copied: "Скопировано", draft: "Черновик документа", art: "ст.", open: "Текст на adilet.zan.kz",
+      highlight: "Открыть и подсветить в Әділет ↗", article: "Вся статья" },
+    kz: { tag: "ҚР 6 кодексі (Әділет) · ЖИ-сыз", title: "Заң SOS",
+      lead: "Не болғанын айтыңыз — қадамдарды ұсынып, Әділет базасынан ӘРПК, АК, ӘҚБтК, Еңбек кодексі, Неке және отбасы кодексі мен ҚК нақты нормаларын көрсетемін. ЖИ-сыз және сыртқы сервистерсіз. Заң кеңесі емес.",
       privacy: "Жеке деректер сақталар алдында жасырылады. Тарих шифрланған түрде мерзімсіз сақталады; кілт тек осы браузерде — онсыз жазбаны ешкім, сервер де оқи алмайды. Браузер деректерін тазаласаңыз, тарих қолжетімсіз болады.",
-      label: "Хабарлама", ph: "Мәтінді жазыңыз немесе қойыңыз…", send: "Жіберу", clear: "Тарихты тазалау",
+      label: "Хабарлама", ph: "Мысалы: сатушы тауарды қайтарғанда дөрекілік көрсетті", send: "Жіберу", clear: "Тарихты тазалау",
       sending: "Өңделуде…", cleared: "Тарих жойылды.", confirm: "Осы диалогтың бүкіл тарихын серверден жою керек пе? Қайтару мүмкін емес.",
       mismatch: "Осы браузердегі кілт сақталған сессияға сәйкес келмейді. Жаңасын бастау керек пе?", err: "Қате: ", pii: "жасырылған жеке деректер: ",
-      copy: "Жобаны көшіру", copied: "Көшірілді", draft: "Құжат жобасы", art: "бап", open: "adilet.zan.kz мәтіні" }
+      copy: "Көшіру", copied: "Көшірілді", draft: "Құжат жобасы", art: "бап", open: "adilet.zan.kz мәтіні",
+      highlight: "Әділетте ашып, белгілеу ↗", article: "Бүкіл бап" }
   };
   var lang = localStorage.getItem(LS_LANG) === "kz" ? "kz" : "ru";
   var busy = false;
@@ -56,6 +58,23 @@
 
   function renderCard(c) {
     var t = T[lang];
+    if (c.type === "norm" && c.quote) {          // a sniper citation from codes_rk.db
+      var q = el("figure", "card cite");
+      q.appendChild(el("figcaption", "cite-ref", c.ref + " — " + c.title));
+      var bq = el("blockquote", "cite-text"), i = c.highlight ? c.quote.indexOf(c.highlight) : -1;
+      if (i >= 0) {
+        bq.appendChild(document.createTextNode(c.quote.slice(0, i)));
+        bq.appendChild(el("mark", null, c.highlight));
+        bq.appendChild(document.createTextNode(c.quote.slice(i + c.highlight.length)));
+      } else { bq.textContent = c.quote; }
+      q.appendChild(bq);
+      if (c.edition) q.appendChild(el("p", "arts", c.edition));
+      var row = el("p", "cite-links"), go = safeLink(c.url, t.highlight); go.className = "btn small primary";
+      row.appendChild(go);
+      if (c.article_url) { var ar = safeLink(c.article_url, t.article); ar.className = "btn small ghost"; row.appendChild(ar); }
+      q.appendChild(row);
+      return q;
+    }
     if (c.type === "norm") {
       var n = el("div", "card norm");
       n.appendChild(el("h3", null, (lang === "kz" ? c.num + "-" + t.art : t.art + " " + c.num) + ". " + c.title));

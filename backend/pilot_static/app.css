@@ -48,3 +48,10 @@ textarea{width:100%;border:1px solid var(--line);border-radius:12px;padding:10px
 .status{font-size:.85rem;color:var(--muted)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.card.cite{margin:0;background:var(--card);border-left:4px solid var(--accent)}
+.cite-ref{font-weight:700;font-size:.9rem;color:var(--accent);margin-bottom:4px}
+.cite-text{margin:0;padding:6px 10px;border-radius:8px;background:var(--bg);font-family:Georgia,"Times New Roman",serif;font-size:.93rem;line-height:1.55}
+.cite-text mark{background:#ffe066;color:#1b1b1b;padding:0 2px;border-radius:3px;outline:2px solid #e0b400}
+.cite-links{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}
+.cite-links a.btn{text-decoration:none;display:inline-block}
+.cite-links a.btn.primary{color:var(--accent-ink)}

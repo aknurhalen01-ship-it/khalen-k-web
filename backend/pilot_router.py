@@ -1,4 +1,4 @@
-"""/pilot-agent — isolated test bench of the offline APPK assistant (no LLM, no external API).
+"""/pilot-agent — «Законодательный SOS»: offline legal assistant over 6 codes of the RK (no LLM, no external API).
 
 GET  /pilot-agent              the page (+ /pilot-agent/app.js, /pilot-agent/app.css; strict CSP, no inline code)
 POST /api/pilot/step           {sid?, key?, message, lang} -> history, reply, cards, options, draft
@@ -112,7 +112,8 @@ def pilot_step(body: StepIn):
     except cs.StateError:
         raise HTTPException(413, "state_too_large")
     out = {"sid": sid, "created": created, "stage": state["stage"], "lang": state["lang"], "history": _public(state),
-           "reply": turn["reply"], "cards": turn["cards"], "options": turn["options"], "draft": turn["draft"],
+           "reply": turn["reply"], "cards": turn["cards"], "options": turn["options"], "quick_replies": turn["options"],
+           "draft": turn["draft"],
            "pii_hidden": hidden, "stored_bytes": size}
     if key_out:
         out["key"] = key_out
