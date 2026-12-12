@@ -1,13 +1,13 @@
 /* Khalen AI floating chat (widget.js) + the main-page banner. Same look as /pilot-agent: clean, ChatGPT-like. */
 .kw-root { --kw-bg: #fff; --kw-fg: #0d0d0d; --kw-muted: #6b6b6b; --kw-line: #e5e5e5; --kw-soft: #f4f4f4; --kw-ubg: #f1f1f1;
-  --kw-green: #10a37f; --kw-live: #22c55e; --kw-mark: #fde68a;
+  --kw-green: #10a37f; --kw-live: #22c55e; --kw-mark: #d1fae5; --kw-mark-fg: #065f46; --kw-mark-line: transparent;
   position: fixed; right: 20px; bottom: 20px; z-index: 9000; display: flex; flex-direction: column; align-items: flex-end; gap: 12px;
   font: 14px/1.55 ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: var(--kw-fg); }
 :root[data-theme="dark"] .kw-root { --kw-bg: #212121; --kw-fg: #ececec; --kw-muted: #a3a3a3; --kw-line: #333; --kw-soft: #2f2f2f;
-  --kw-ubg: #303030; --kw-mark: #b4891a; }
+  --kw-ubg: #303030; --kw-mark: rgba(16,185,129,.18); --kw-mark-fg: #a7f3d0; --kw-mark-line: rgba(52,211,153,.5); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) .kw-root { --kw-bg: #212121; --kw-fg: #ececec; --kw-muted: #a3a3a3; --kw-line: #333; --kw-soft: #2f2f2f;
-    --kw-ubg: #303030; --kw-mark: #b4891a; }
+    --kw-ubg: #303030; --kw-mark: rgba(16,185,129,.18); --kw-mark-fg: #a7f3d0; --kw-mark-line: rgba(52,211,153,.5); }
 }
 .kw-root button { font: inherit; }
 .kw-pill { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border: 1px solid var(--kw-line);
@@ -55,13 +55,13 @@
 .kw-dots i:nth-child(2) { animation-delay: .2s; } .kw-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes kw-blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 
-.kw-card { padding: 9px 11px; background: var(--kw-bg); border: 1px solid var(--kw-line); border-left: 3px solid #f5c542;
+.kw-card { padding: 9px 11px; background: var(--kw-bg); border: 1px solid var(--kw-line); border-left: 3px solid #10b981;
   border-radius: 12px; white-space: normal; font-size: 13px; }
 .kw-ref { font-weight: 600; margin-bottom: 4px; }
 .kw-quote { opacity: .9; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
-.kw-quote mark { background: var(--kw-mark); color: inherit; padding: 0 2px; border-radius: 3px; }
-.kw-go { display: inline-block; margin-top: 6px; color: var(--kw-green); text-decoration: none; font-weight: 600; font-size: 12px; }
-.kw-go:hover { text-decoration: underline; }
+.kw-quote mark { background: var(--kw-mark); color: var(--kw-mark-fg); border-bottom: 1px solid var(--kw-mark-line); padding: 0 2px; border-radius: 3px; }
+.kw-go { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 999px; background: #10b981; color: #fff !important; text-decoration: none; font-weight: 600; font-size: 12px; }
+.kw-go:hover { background: #059669; }
 
 .kw-opts { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px; }
 .kw-opts:not(:empty) { padding-bottom: 8px; }

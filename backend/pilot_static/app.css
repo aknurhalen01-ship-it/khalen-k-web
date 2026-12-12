@@ -1,9 +1,9 @@
 /* /pilot-agent — Khalen AI chat, minimal ChatGPT-like layout: sidebar of chats, centred 760px column, floating composer. */
 :root { --bg: #ffffff; --side: #f9f9f9; --fg: #0d0d0d; --muted: #6b6b6b; --line: #e5e5e5; --soft: #f4f4f4;
-  --ubg: #f1f1f1; --ufg: #0d0d0d; --green: #10a37f; --live: #22c55e; --mark: #fde68a; --shadow: 0 2px 12px rgba(0,0,0,.08); }
+  --ubg: #f1f1f1; --ufg: #0d0d0d; --green: #10a37f; --live: #22c55e; --mark: #d1fae5; --mark-fg: #065f46; --mark-line: transparent; --shadow: 0 2px 12px rgba(0,0,0,.08); }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #212121; --side: #171717; --fg: #ececec; --muted: #a3a3a3; --line: #333; --soft: #2f2f2f;
-    --ubg: #303030; --ufg: #ececec; --mark: #b4891a; --shadow: 0 2px 16px rgba(0,0,0,.4); }
+    --ubg: #303030; --ufg: #ececec; --mark: rgba(16,185,129,.18); --mark-fg: #a7f3d0; --mark-line: rgba(52,211,153,.5); --shadow: 0 2px 16px rgba(0,0,0,.4); }
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -91,10 +91,10 @@ button { font: inherit; color: inherit; }
 .card { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); font-size: 14.5px; }
 .card h3 { margin: 0 0 6px; font-size: 15px; }
 .card p { margin: 4px 0; }
-.card.cite { border-left: 3px solid #f5c542; }
+.card.cite { border-left: 3px solid #10b981; }
 .cite-ref { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
 .cite-text { margin: 0; color: var(--fg); opacity: .9; }
-mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 3px; }
+mark { background: var(--mark); color: var(--mark-fg); border-bottom: 1px solid var(--mark-line); padding: 0 2px; border-radius: 3px; }
 .cite-links, .arts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; font-size: 13px; }
 .arts a { color: var(--green); }
 .checks { margin: 0; padding-left: 0; list-style: none; }
@@ -102,7 +102,8 @@ mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 3
 .checks .ok { color: var(--green); } .checks .partial { color: #b45309; } .checks .missing, .checks .fail { color: #dc2626; }
 .btn { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line);
   background: var(--bg); cursor: pointer; text-decoration: none; color: var(--fg); font-size: 13px; }
-.btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.btn.primary { background: #10b981; color: #fff; border-color: #10b981; }
+.btn.primary:hover { background: #059669; border-color: #059669; filter: none; }
 .btn.ghost { background: none; }
 .btn:hover { filter: brightness(.96); }
 .draft { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); }
