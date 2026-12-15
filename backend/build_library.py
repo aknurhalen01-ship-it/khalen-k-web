@@ -15,7 +15,9 @@ Sources, fetched ONLY at build time (the runtime is offline, OFFLINE_KNOWLEDGE=1
     50 pages per request, parsed: meanings, synonyms, antonyms, hypernyms, etymology, set phrases;
   * KK Wiktionary — every article (generator=allpages, 50 per request), the «Қазақша» meanings.
 Polite: strictly serial, a pause between requests, maxlag=5, an honest User-Agent. Run it niced:
-  nice -n 19 ionice -c 3 python build_library.py [--articles 12000] [--words 32000] [--kk-words 15000] [--offline]
+  nice -n 19 ionice -c 3 python build_library.py [--resume] [--articles 12000] [--words 32000] [--offline]
+Dictionaries and KK Wikipedia are read from the official dumps (dumps.wikimedia.org), streamed HTTP -> bz2 -> iterparse
+with no file on disk; RU Wikipedia stays on the API (its dump is ~22 GB), 50 articles per request, resumable.
 --offline: persona only (no network) — what the tests build."""
 import argparse
 import collections
@@ -69,6 +71,13 @@ def create(path: str) -> sqlite3.Connection:
         os.remove(path)
     con = sqlite3.connect(path, factory=_Con)
     con.executescript(SCHEMA)
+    con.zc = _z()
+    return con
+
+
+def reopen(path: str) -> sqlite3.Connection:
+    """--resume: continue a partial build (everything already committed stays; INSERT OR IGNORE skips duplicates)."""
+    con = sqlite3.connect(path, factory=_Con)
     con.zc = _z()
     return con
 
@@ -201,10 +210,13 @@ def parse_kk_wikitext(wt: str) -> dict:
     means = []
     for ln in body.splitlines():
         ln = ln.strip()
-        if not ln or ln.startswith(("=", "[[Санат", "{{", "|", "}}", "Аудармалары")) or ":" in ln[:25] and ln.endswith(":"):
+        if ln.startswith("Аударма") or re.match(r"^=+\s*Аударма", ln):
+            break                                   # the translations block: other languages, not meanings
+        if not ln or ln.startswith(("=", "[[Санат", "{{", "|", "}}")) or ":" in ln[:25] and ln.endswith(":") \
+                or re.match(r"^[*#: ]*[А-ЯӘІҢҒҮҰҚӨҺа-яәіңғүұқөһ]+(ша|ше|ща)\s*:", ln):
             continue
         c = clean_wikitext(ln.lstrip("#*: "))
-        if 15 < len(c) < 400 and " " in c and c not in means:
+        if 15 < len(c) < 400 and " " in c and c not in means and not c.startswith(("Category:", "Санат:")):
             means.append(c)
         if len(means) >= 6:
             break
@@ -320,10 +332,14 @@ def wikitext_to_text(wt: str) -> str:
     return "\n".join(lines)
 
 
-def encyclopedia(con, titles: list[str]) -> tuple[int, int]:
+def encyclopedia(con, titles: list[str], kk_api: bool = True, kk_wanted: set | None = None) -> tuple[int, int]:
     """50 articles per request (wikitext -> text), their redirects as aliases, KK counterparts' intros (20 per request)."""
     n_ru = n_kk = 0
     host = "ru.wikipedia.org"
+    have = {r[0] for r in con.execute("SELECT alias_lc FROM alias")}
+    todo = [t for t in titles if t.lower().replace("ё", "е") not in have]
+    print("library: encyclopedia resume —", len(titles) - len(todo), "already in the base,", len(todo), "to fetch", flush=True)
+    titles = todo
     for b in range(0, len(titles), 50):
         batch = titles[b:b + 50]
         meta = api(host, action="query", prop="redirects|langlinks", titles="|".join(batch), redirects=1, rdlimit="max",
@@ -348,7 +364,9 @@ def encyclopedia(con, titles: list[str]) -> tuple[int, int]:
             kk = [x.get("title") for x in p.get("langlinks", []) if x.get("lang") == "kk" and x.get("title")]
             if kk:
                 kk_titles[kk[0]] = t
-        kl = list(kk_titles)
+                if kk_wanted is not None:
+                    kk_wanted.add(kk[0])
+        kl = list(kk_titles) if kk_api else []
         for k in range(0, len(kl), 20):
             d = api("kk.wikipedia.org", action="query", prop="extracts", explaintext=1, exintro=1, exlimit=20,
                     titles="|".join(kl[k:k + 20]))
@@ -422,6 +440,97 @@ def kk_dictionary(con, limit: int) -> int:
     return n
 
 
+# ---------------------------------------------------------------- official dumps, streamed (no file on disk)
+DUMP = "https://dumps.wikimedia.org/{wiki}/latest/{wiki}-latest-pages-articles.xml.bz2"
+
+
+def dump_pages(wiki: str, path: str | None = None, want=None):
+    """(title, wikitext) of every main-namespace, non-redirect page of a dump, streamed: HTTP -> bz2 -> a line scanner.
+    Nothing is written to disk; only the text of a page that `want(title)` accepts is assembled (iterparse would build
+    a tree for each of ~1.6 M Wiktionary pages — the scanner just skips them), so RAM stays flat (~35 MB)."""
+    import bz2
+    import html
+    src = open(path, "rb") if path else urllib.request.urlopen(
+        urllib.request.Request(DUMP.format(wiki=wiki), headers={"User-Agent": UA}), timeout=60)
+    title, ns, redirect, buf, keep, in_text = "", "", False, [], False, False
+    with src, bz2.open(src, "rt", encoding="utf-8") as stream:
+        for line in stream:
+            if in_text:
+                end = line.find("</text>")
+                if keep:
+                    buf.append(line if end < 0 else line[:end])
+                if end >= 0:
+                    in_text = False
+                continue
+            ls = line.lstrip()
+            if ls.startswith("<page>"):
+                title, ns, redirect, buf, keep = "", "", False, [], False
+            elif ls.startswith("<title>"):
+                title = html.unescape(ls[7:ls.find("</title>")])
+            elif ls.startswith("<ns>"):
+                ns = ls[4:ls.find("</ns>")]
+            elif ls.startswith("<redirect"):
+                redirect = True
+            elif ls.startswith("<text"):
+                keep = ns == "0" and not redirect and (want is None or want(title))
+                gt = ls.find(">")
+                if ls[gt - 1] == "/":                  # <text ... />: empty
+                    continue
+                body = ls[gt + 1:]
+                end = body.find("</text>")
+                if keep:
+                    buf.append(body if end < 0 else body[:end])
+                in_text = end < 0
+            elif ls.startswith("</page>") and keep:
+                yield title, html.unescape("".join(buf))
+                buf, keep = [], False
+
+
+def kk_wiki_dump(con, wanted: set, extra: int, min_len: int = 12000) -> int:
+    """KK Wikipedia from the dump: the KK counterparts of the RU vital articles + up to `extra` long (substantial) ones."""
+    n = more = 0
+    for title, wt in dump_pages("kkwiki"):          # every KK page is assembled: its length decides
+        big = len(wt) >= min_len and more < extra
+        if title not in wanted and not big:
+            continue
+        text = wikitext_to_text(wt[:400000])
+        if add_article(con, "kk", title, text[:60000], f"https://kk.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}"):
+            n += 1
+            more += title not in wanted
+            if n % 1000 == 0:
+                con.commit()
+                print("library: kkwiki dump", n, flush=True)
+    con.commit()
+    return n
+
+
+def ru_dictionary_dump(con, words: list[str]) -> int:
+    rank = {w: i for i, w in enumerate(words)}
+    n = 0
+    for title, wt in dump_pages("ruwiktionary", want=rank.__contains__):
+        if "{{-ru-}}" not in wt:
+            continue
+        data = parse_ru_wikitext(wt)
+        if data and add_word(con, "ru", title, data, f"https://ru.wiktionary.org/wiki/{urllib.parse.quote(title)}"):
+            n += 1
+            if n % 5000 == 0:
+                con.commit()
+                print("library: ruwiktionary dump", n, flush=True)
+    con.commit()
+    return n
+
+
+def kk_dictionary_dump(con) -> int:
+    n = 0
+    for title, wt in dump_pages("kkwiktionary"):
+        if not re.fullmatch(r"[А-ЯЁӘІҢҒҮҰҚӨҺа-яёәіңғүұқөһ -]{2,40}", title) or "Қазақша" not in wt:
+            continue
+        if add_word(con, "kk", title, parse_kk_wikitext(wt), f"https://kk.wiktionary.org/wiki/{urllib.parse.quote(title)}"):
+            n += 1
+    con.commit()
+    return n
+
+
 # ---------------------------------------------------------------- persona core (no network)
 def persona(con, khalen_db: str) -> int:
     n = 0
@@ -454,19 +563,32 @@ def main(argv=None) -> int:
     ap.add_argument("--words", type=int, default=32000)
     ap.add_argument("--kk-words", type=int, default=15000)
     ap.add_argument("--offline", action="store_true")
+    ap.add_argument("--resume", action="store_true", help="continue <out>.tmp (articles already there are kept)")
+    ap.add_argument("--api-dicts", action="store_true", help="dictionaries through the API instead of the dumps")
+    ap.add_argument("--kk-extra", type=int, default=4000, help="long KK Wikipedia articles beyond the vital counterparts")
     a = ap.parse_args(argv)
     tmp = a.out + ".tmp"
-    con = create(tmp)
+    resume = a.resume and os.path.exists(tmp)
+    con = reopen(tmp) if resume else create(tmp)
     t0 = time.time()
-    counts = {"persona": persona(con, a.khalen_db)}
+    counts = {"persona": con.execute("SELECT count(*) FROM persona").fetchone()[0] if resume else persona(con, a.khalen_db)}
     if not a.offline:
-        counts["encyclopedia_ru"], counts["encyclopedia_kk"] = encyclopedia(con, vital_titles(a.articles))
+        kk_wanted = {r[0] for r in con.execute("SELECT title FROM encyclopedia WHERE lang = 'kk'")}
+        counts["encyclopedia_ru_new"], _ = encyclopedia(con, vital_titles(a.articles), kk_api=a.api_dicts, kk_wanted=kk_wanted)
+        if not a.api_dicts:
+            counts["encyclopedia_kk_new"] = kk_wiki_dump(con, kk_wanted, a.kk_extra)
         seeds = os.path.join(HERE, "library", "seed_words.txt")
         words = [w.strip().lower() for w in open(seeds, encoding="utf-8") if w.strip() and not w.startswith("#")] \
             if os.path.exists(seeds) else []
         words = list(dict.fromkeys(words + frequent_lemmas(con, a.words + 8000)))[:a.words + 8000]
-        counts["dictionary_ru"] = ru_dictionary(con, words)
-        counts["dictionary_kk"] = kk_dictionary(con, a.kk_words)
+        if a.api_dicts:
+            counts["dictionary_ru"] = ru_dictionary(con, words)
+            counts["dictionary_kk"] = kk_dictionary(con, a.kk_words)
+        else:
+            counts["dictionary_ru"] = ru_dictionary_dump(con, words)
+            counts["dictionary_kk"] = kk_dictionary_dump(con)
+        for lg in ("ru", "kk"):
+            counts[f"encyclopedia_{lg}"] = con.execute("SELECT count(*) FROM encyclopedia WHERE lang = ?", (lg,)).fetchone()[0]
     finish(con, counts, a.out, tmp)
     print("library: built", counts, f"{os.path.getsize(a.out) / 1e6:.1f} MB", f"{time.time() - t0:.0f} s", flush=True)
     return 0
