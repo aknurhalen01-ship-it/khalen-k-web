@@ -17,6 +17,8 @@ RestartSec=3
 # V2.0 RAM budget: the Python process stays within 750 MB on the 1 GB VPS (on the server also as the
 # drop-in khalen-backend.service.d/10-memory.conf). Never raise it: shrink the code instead.
 MemoryMax=750M
+# Zero-Knowledge: no ONNX Runtime telemetry (1DS) from the server
+Environment=ORT_DISABLE_TELEMETRY=1
 
 NoNewPrivileges=true
 ProtectSystem=strict

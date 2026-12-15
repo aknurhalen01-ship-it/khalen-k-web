@@ -12,12 +12,15 @@
 * Model files: $RUBERT_DIR, else backend/models/rubert-tiny2-int8 (development), else
   /opt/khalen-k/data/models/rubert-tiny2-int8 (the server: outside backend/, it survives deploys).
 Texts must already be anonymised (scrub_pii) — nothing is logged or stored here."""
+
 import asyncio
 import os
 import threading
 from collections import OrderedDict
 
 from engine.wordpiece import WordPiece
+
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")   # Zero-Knowledge: before onnxruntime is (lazily) imported
 
 MODEL_NAME = "local-rubert-tiny2-int8"
 DIM = 312
