@@ -100,3 +100,9 @@ emotion_lexicon.json
 
 # local copies of earlier designs (backups/STARYI_DIZAINE …) — the git tag / branch hold the same state
 backups/
+
+# V2.0 model binaries (~29 MB): rebuilt by backend/engine/build_model.py from the official rubert-tiny2 weights;
+# on the server they live in /opt/khalen-k/data/models/ (outside backend/, they survive deploys). NOTICE stays in git.
+backend/models/**/model.onnx
+backend/models/**/*.fp32.onnx
+backend/models/**/vocab.txt

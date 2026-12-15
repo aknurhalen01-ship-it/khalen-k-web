@@ -42,45 +42,13 @@ def L(lang, ru, kz):
 
 
 # ---------------------------------------------------------------- text pipeline (shared with sync_codes.py)
-_WORD = re.compile(r"[a-zа-яёәғқңөұүһі0-9]+")
-_STOP = set("""и в во не что он на я с со как а то все она так его но да ты к у же вы за бы по только ее мне было
-вот от меня еще нет о из ему когда даже ну ли если уже или ни быть был него до вас вам ведь там потом себя
-ничего ей может они тут где есть надо ней для мы тебя их чем была сам чтобы без чего раз тоже себе под будет
-тогда кто этот того потому этого какой совсем ним здесь этом один мой тем нее сейчас были куда всех можно при
-об другой после над больше тот через эти нас про всего них какая много эту моя свою этой перед им более всегда
-между который которая которые является года год ст статьи статья пункт подпункт п ч рк республики казахстан
-настоящего кодекса кодексом законом сноска мне меня мой моя мою мои очень просто хочу помогите что делать
-және мен бен пен де та те бұл осы сол ол біз сіз үшін туралы бойынша жөнінде немесе бірақ сондықтан егер еді
-деп қана ғана әр барлық сұраймын сізге сіздің жылғы бап тармақ тармақша кодекс""".split())
-_SUFFIXES = sorted("""иями ями ами ого его ому ему ыми ими ешь ете ить ать ять еть ует уют ость ости ние ния нию нии
-ием ией ах ях ов ев ей ой ий ый ая яя ое ее ую юю ом ем ам ям их ых ия ие ию ии а я о е ы и у ю ь
-лары лері дары дері тары тері лар лер дар дер тар тер ның нің дың дің тың тің ған ген қан кен ға ге қа ке
-нан нен дан ден тан тен ды ді ты ті ны ні ын ін сы сі""".split(), key=len, reverse=True)
-
-
-def norm_text(text: str) -> str:
-    return (text or "").lower().replace("ё", "е")
-
-
-def stem(w: str) -> str:
-    if len(w) <= 4 or w.isdigit():
-        return w
-    for _ in range(2):
-        for s in _SUFFIXES:
-            if w.endswith(s) and len(w) - len(s) >= 4:
-                w = w[:-len(s)]
-                break
-        else:
-            break
-    return w[:7]
+# One implementation for the chat, the APPK check and the FTS5 index: engine/text.py (the legacy stemmer, unchanged)
+from engine.text import STOP_CHAT as _STOP, norm_text, stem, stem_string  # noqa: E402,F401  (sync_codes / build_lexicon)
+from engine.text import tokens as _tokens  # noqa: E402
 
 
 def tokens(text: str) -> list[str]:
-    return [stem(w) for w in _WORD.findall(norm_text(text)) if w not in _STOP and len(w) > 1]
-
-
-def stem_string(text: str) -> str:
-    return " ".join(tokens(text))
+    return _tokens(text, _STOP)
 
 
 # ---------------------------------------------------------------- FTS5 search over codes_rk.db

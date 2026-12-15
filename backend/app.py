@@ -43,6 +43,17 @@ except ImportError:          # GeoIP is optional: without it the region is simpl
 import photos  # noqa: E402  (Pillow; EXIF wipe for SOS photos)
 import telegram_bot  # noqa: E402
 import gemini  # noqa: E402
+
+# V2.0: which engine answers /api/lawyer/analyze(-stream). «local» -> engine/appk_local.py (rubert-tiny2 INT8 + APPC rules,
+# no network); anything else -> gemini.py. Both return the same contract and pass the same legal_output guards.
+AI_ENGINE = os.environ.get("AI_ENGINE", "gemini").strip().lower()
+
+
+def analyzer():
+    if AI_ENGINE == "local":
+        from engine import appk_local
+        return appk_local
+    return gemini
 from fastapi.responses import FileResponse  # noqa: E402
 from pii import scrub, scrub_basic, scrub_pii
 import moderation
@@ -600,11 +611,21 @@ def _init_db() -> None:
         conn.close()
 
 
+async def _warm_local_engine() -> None:
+    try:
+        from engine import appk_local
+        await asyncio.to_thread(appk_local.warm)
+    except Exception as e:  # noqa: BLE001 — the engine loads again lazily on the first request
+        print("engine: warm-up failed", type(e).__name__, flush=True)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _init_db()
     task = asyncio.create_task(_cleanup_loop())
     mod_task = asyncio.create_task(_moderation_loop())
+    if AI_ENGINE == "local":                    # load pymorphy3 + rubert-tiny2 now: the first analysis should not wait
+        asyncio.create_task(_warm_local_engine())
     yield
     task.cancel()
     mod_task.cancel()
@@ -1854,7 +1875,8 @@ def save_legal_doc(user_id: int, title: str, authority: str, target: str, applic
 @app.get("/api/lawyer/config")
 def lawyer_config():
     # keys_count: how many Gemini keys are in the pool — the number only, never a key or any part of it
-    return {"ai": gemini.enabled(), "models": gemini.MODELS if gemini.enabled() else [], "keep": LEGAL_DOCS_KEEP,
+    eng = analyzer()
+    return {"ai": eng.enabled(), "models": eng.MODELS if eng.enabled() else [], "keep": LEGAL_DOCS_KEEP,
             "smas_disabled": smas_disabled(), "keys_count": gemini.keys_count()}
 
 
@@ -1979,14 +2001,15 @@ async def _analyze_run(prep: dict, user: sqlite3.Row, lang: str, emit=_no_event,
             conn.execute("UPDATE users SET daily_requests_used = daily_requests_used + 1 WHERE id = ?", (user["id"],))
             return conn.execute("SELECT daily_requests_used FROM users WHERE id = ?", (user["id"],)).fetchone()[0]
 
-    res = await gemini.analyze(application, response, {
+    eng = analyzer()
+    res = await eng.analyze(application, response, {
         "authority": authority, "target_type": target, "scenario": prep["scenario"],
         "appeal_date": prep["appeal_date"], "response_date": prep["response_date"]}, lang, on_step=step,
         on_progress=progress, should_stop=gone, max_wait=gemini.QUEUE_MAX_WAIT if patient else None) \
-        if gemini.enabled() else None
+        if eng.enabled() else None
     if res is None:
         # no AI answer: an honest «the model is unavailable» — no substitute text, no archive record, no charge
-        print("lawyer: ai_unavailable", "no-key" if not gemini.enabled() else "chain-failed", flush=True)
+        print("lawyer: ai_unavailable", "no-key" if not eng.enabled() else "chain-failed", flush=True)
         return 503, {"message": tr("ai_unavailable")}
     if res["status"] == "out_of_scope":
         used = charge()                                                  # the model did answer (the scope decision)

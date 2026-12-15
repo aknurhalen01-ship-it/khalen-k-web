@@ -1,0 +1,6 @@
+rubert-tiny2 (c) David Dale, MIT licence — https://huggingface.co/cointegrated/rubert-tiny2
+Source revision: e8ed3b0c8bbf4fb6984c3de043bf7d2f4e5969ae (model.safetensors, vocab.txt)
+Converted by backend/engine/build_model.py: ONNX opset 17, dynamic INT8 (MatMul, Gather).
+Output: last_hidden_state [batch, seq, 312]; the model's own pooling is the [CLS] token.
+sha256 model.onnx: 0a026bce24c47471e17b5b134ab7fea50fe1e468611acbcc71f77fe160f5f6d8
+sha256 vocab.txt: f056a69b097422652053bf87565c35543e5d81540ca4b7dddd28de4157a969e0

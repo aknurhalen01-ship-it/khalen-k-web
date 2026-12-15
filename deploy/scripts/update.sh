@@ -95,7 +95,7 @@ fi
 STAGE="$("${SSH[@]}" "$HOST" 'mktemp -d /tmp/khalen-deploy.XXXXXX')"
 trap '"${SSH[@]}" "$HOST" "rm -rf \"$STAGE\"" >/dev/null 2>&1 || true' EXIT
 parts=(); [ $DO_BACKEND -eq 1 ] && parts+=(backend); [ $DO_WEB -eq 1 ] && parts+=(web)
-excl=(--exclude=venv --exclude=.venv --exclude=__pycache__ --exclude='*.pyc' --exclude=backend/tests)   # tests stay in the repo
+excl=(--exclude=venv --exclude=.venv --exclude=__pycache__ --exclude='*.pyc' --exclude=backend/tests --exclude=backend/models)   # tests stay in the repo; the model lives in data/models
 [ $WITH_APK -eq 1 ] || excl+=(--exclude='*.apk')
 tar -czf - "${excl[@]}" "${parts[@]}" | "${SSH[@]}" "$HOST" "tar -xzf - -C '$STAGE'"
 say "uploaded to $HOST:$STAGE"

@@ -14,6 +14,9 @@ ExecStart=/opt/khalen-k/backend/venv/bin/uvicorn app:app --host 127.0.0.1 --port
 TimeoutStopSec=15
 Restart=always
 RestartSec=3
+# V2.0 RAM budget: the Python process stays within 750 MB on the 1 GB VPS (on the server also as the
+# drop-in khalen-backend.service.d/10-memory.conf). Never raise it: shrink the code instead.
+MemoryMax=750M
 
 NoNewPrivileges=true
 ProtectSystem=strict
