@@ -45,6 +45,7 @@ def L(lang, ru, kz):
 # One implementation for the chat, the APPK check and the FTS5 index: engine/text.py (the legacy stemmer, unchanged)
 from engine.text import STOP_CHAT as _STOP, norm_text, stem, stem_string  # noqa: E402,F401  (sync_codes / build_lexicon)
 from engine.text import tokens as _tokens  # noqa: E402
+from engine import memory_graph  # noqa: E402
 
 
 def tokens(text: str) -> list[str]:
@@ -1022,6 +1023,11 @@ REF_CODES = {"claim_seller": ["gk", "koap"], "salary_claim": ["tk", "koap"], "po
              "complaint_general": None, "eotinish": None, "gov_application": ["appk"]}
 
 
+# the closing line of every generated draft: the AI marking (Art. 21 of Law No. 230-VIII) + what to check
+DRAFT_NOTE = ("Сформировано автоматически (Закон РК № 230-VIII). Проверьте даты, номера и суммы перед отправкой.",
+              "Автоматты түрде құрылды (ҚР № 230-VIII Заңы). Жібермес бұрын күндерді, нөмірлерді және сомаларды тексеріңіз.")
+
+
 def template(kind: str, st: dict, lang: str) -> dict:
     refs = _refs(st, lang, REF_CODES.get(kind))
     ph = L(lang, "[Ф.И.О., адрес, телефон — впишите сами, сервис их не хранит]",
@@ -1134,8 +1140,7 @@ def template(kind: str, st: dict, lang: str) -> dict:
                  "қосыңыз.\n4) Тіркеу нөмірін сақтаңыз: осы күннен бастап жауап мерзімі — ҚР ӘРПК 76-бабы бойынша 15 жұмыс күні.\n\n"
                  f"Нормалар: {refs}.")
         return {"kind": kind, "text": text, "articles": []}
-    return {"kind": kind, "text": T[kind] + "\n\n" + L(lang, "Проверьте даты, номера и суммы перед отправкой.",
-                                                          "Жібермес бұрын күндерді, нөмірлерді және сомаларды тексеріңіз."), "articles": []}
+    return {"kind": kind, "text": T[kind] + "\n\n" + DRAFT_NOTE[1 if lang == "kz" else 0], "articles": []}
 
 
 # ---------------------------------------------------------------- dialogue
@@ -1160,24 +1165,41 @@ def new_state(lang: str) -> dict:
           "stage": "listen", "history": [], "created": int(time.time()), "last_norms": [], "recent": [], "ahead_used": [],
           "emotion": None, "consult": None, "episodes": [], "active_episode_id": None, "next_episode": 1}
     _say(st, L(lang, "Здравствуйте! Я «Законодательный SOS»: помогаю разобраться в ситуации по 6 кодексам РК прямо из базы "
-                     "Әділет — без ИИ и внешних сервисов.\n\nРасскажите своими словами, что случилось. Например: «продавец нагрубил "
+                     "Әділет на нашем сервере. На бытовые и справочные вопросы, эссе и разборы отвечаю по открытым источникам со ссылками "
+                     "(запрос уходит в поиск обезличенным).\n\nРасскажите своими словами, что случилось. Например: «продавец нагрубил "
                      "при возврате товара», «задерживают зарплату», «акимат прислал отписку».",
                "Сәлеметсіз бе! Мен «Заң SOS» — Әділет базасындағы ҚР-ның 6 кодексі бойынша жағдайды түсінуге көмектесемін, "
-               "ЖИ-сыз және сыртқы сервистерсіз.\n\nНе болғанын өз сөзіңізбен айтыңыз. Мысалы: «тауарды қайтарғанда сатушы "
+               "базасы біздің серверде. Тұрмыстық және анықтамалық сұрақтарға, эсселер мен талдауларға ашық дереккөздер "
+               "бойынша сілтемелермен жауап беремін (іздеуге сұрау иесіз жіберіледі).\n\nНе болғанын өз сөзіңізбен айтыңыз. Мысалы: «тауарды қайтарғанда сатушы "
                "дөрекілік көрсетті», «жалақыны кешіктіреді», «әкімдік сылтау жауап жіберді»."),
          None, [L(lang, "Продавец нагрубил при возврате", "Сатушы дөрекілік көрсетті"),
                 L(lang, "Задерживают зарплату", "Жалақыны кешіктіреді"), L(lang, "Отписка от акимата", "Әкімдіктен сылтау жауап")])
     return st
 
 
+# a general complaint about the police or a state body (inaction, a refused / ignored application, red tape), not a
+# dispute over a fine or a protocol: the APPK RK goes first — the complaint against an administrative action / inaction
+_GOV_COMPLAINT = re.compile(r"жалоб|пожаловат|бездейств|не реагир|не отреагир|не ответ|отписк|игнорир|волокит|не (принял|приняли|"
+                            r"зарегистрир)|затягива|не выда\w*|отказал\w* (в|выдать|принять)|не рассмотр|шағым|әрекетсіз|жауап бермеді", re.I)
+APPK_FIRST = (["appk"], "жалоба на административный акт административное действие бездействие должностного лица подается",
+              "әкімшілік актіге әкімшілік әрекетке әрекетсіздікке шағым беріледі")
+
+
+def gov_complaint(topic, user_text) -> bool:
+    return topic in ("police", "akimat") and bool(_GOV_COMPLAINT.search(norm_text(user_text or "")))
+
+
 def _norms_for(topic, user_text, lang) -> list[dict]:
     hits, seen = [], set()
-    for codes, q_ru, q_kz in S[topic]["q"] if topic else []:
+    queries = list(S[topic]["q"]) if topic else []
+    if topic == "police" and gov_complaint(topic, user_text):
+        queries = [APPK_FIRST] + queries[:2]          # APPK RK first, then the KoAP norms of the police scenario
+    for codes, q_ru, q_kz in queries:
         for h in search_units(q_kz if lang == "kz" else q_ru, codes, lang, k=1):
             if h["uid"] not in seen:
                 seen.add(h["uid"])
                 hits.append(h)
-    codes = sorted({c for cs, _, _ in S[topic]["q"] for c in cs}) if topic else None
+    codes = sorted({c for cs, _, _ in queries for c in cs}) if topic else None
     for h in search_units(user_text, codes, lang, k=2):        # the user's own words, inside the topic's codes
         if h["uid"] not in seen and len(hits) < 3:
             seen.add(h["uid"])
@@ -1577,19 +1599,89 @@ def _first_step(st, lang):
             _offer_opts(offers[:1], lang) + [nxt] + _offer_opts(["other"], lang))
 
 
-def _answer_diff_persons(st, text, lang) -> dict:
-    """«один оскорбил, а другая — другой человек»: same episode; each person answers for their own acts."""
-    st["facts"] = merge_facts(st.get("facts"), extract_facts(text, lang))
+def _frame_norm(st, f, text, lang, seen=()):
+    """One norm for one actor's act: the generic bridge of the act (violence, insult, threat … are the same whoever did
+    them), else the actor's sphere bridge, else FTS5 with the confidence gate; a norm already shown is skipped."""
+    subject = f["who"] if f["who"] in SUBJECTS else st.get("subject")
+    for act in f["acts"]:
+        cands = []
+        if act in GENERIC:
+            cands.append(GENERIC[act])
+        b = _bridge_for(subject, act, {"self_role": st.get("self_role")})
+        if b:
+            cands.append(b[0])
+        for arts in cands:
+            for h in _bridge_cards((arts, None), text, lang):
+                if h["url"] not in seen:
+                    return act, h
+        label, _w = act_info(act)
+        for h in search_units(f"{label[0] if label else act} {text}", None, lang, k=3):
+            if h["url"] not in seen and confident(h, text, 1) and not _off_domain(h, subject, act):
+                return act, h
+    return (f["acts"][0] if f["acts"] else None), None
+
+
+def _answer_agents(st, text, frames, lang) -> dict:
+    """Multi-Agent Split: several people in one incident — the same episode, each actor qualified on their own
+    (liability is individual); whatever happened only in words goes on record first (the fixation axiom)."""
+    if not _has_case(st):
+        _fill_slots(st, text, lang, detect(text))
+        st.update(mode="sos", topic=None, stage="universal", consult=None)
+    else:
+        st["facts"] = merge_facts(st.get("facts"), extract_facts(text, lang))
     label = (_active(st) or {}).get("label") or episode_label({k: st.get(sk) for k, sk in EP_KEYS.items()}, lang)
-    first, opts = _first_step(st, lang)
+    lines, cards, seen = [], [], set()
+    for f in [f for f in frames if f["acts"] or f["mod"]]:
+        act, hit = _frame_norm(st, f, text, lang, seen)
+        who = f["word"] or L(lang, "другой участник", "басқа қатысушы")
+        what = (act_info(act)[0] or (act, act))[1 if lang == "kz" else 0] if act else \
+            L(lang, "устный отказ / слова без бумаги", "ауызша бас тарту / қағазсыз сөз")
+        card = norm_card(hit, lang) if hit else None
+        lines.append(f"• {who[:1].upper() + who[1:]} — {what}" + (f": {card['ref']}" if card else "")
+                     + (L(lang, " (отягчает: насилие, угрозы или уязвимый пострадавший)", " (ауырлатады)")
+                        if "aggravated" in f["mod"] else ""))
+        if card and card["url"] not in seen:
+            seen.add(card["url"])
+            cards.append(card)
     reply = L(lang, f"Понял: действовали разные люди — остаёмся в вопросе «{label}». Ответственность индивидуальная: каждый "
-                    "отвечает только за свои действия, поэтому заявление подаётся на каждого отдельно — что именно сделал(а) "
-                    "каждый, когда и кто это видел. Можно в одном обращении, но по каждому отдельным пунктом.",
+                    "отвечает только за свои действия, поэтому разбираю каждого отдельно.",
               f"Түсіндім: әр түрлі адамдар әрекет етті — «{label}» сұрағында қаламыз. Жауапкершілік жеке: әркім тек өз "
-              "әрекеті үшін жауап береді, сондықтан өтініш әрқайсысына жеке беріледі — кім нақты не істеді, қашан және "
-              "оны кім көрді. Бір өтініште болуы мүмкін, бірақ әрқайсысы бойынша жеке тармақпен.")
+              "әрекеті үшін жауап береді, сондықтан әрқайсысын жеке талдаймын.")
+    if lines:
+        reply += "\n\n" + "\n".join(lines)
+    if any("unrecorded" in f["mod"] for f in frames):
+        st["facts"]["oral_only"] = True
+        reply += "\n\n" + L(lang, "Что было сказано или отказано только на словах, сначала фиксируем письменно — это правило "
+                                   "одинаково для любого участника:", "Тек ауызша айтылғанды не бас тартылғанды алдымен "
+                                   "жазбаша тіркейміз — бұл ереже кез келген қатысушыға бірдей:") + "\n" + "\n".join(
+            f"{i}. {s}" for i, s in enumerate(memory_graph.fixation_steps(lang, st.get("subject")), 1))
+    reply += "\n\n" + L(lang, "Заявление можно подать одно, но по каждому — отдельным пунктом: что именно сделал(а), когда и "
+                               "кто это видел.", "Бір өтініш жеткілікті, бірақ әрқайсысы бойынша жеке тармақпен: нақты не "
+                               "істеді, қашан және оны кім көрді.")
+    if cards:
+        st["last_norms"] = cards
+    first, opts = _first_step(st, lang)
     reply += "\n\n" + L(lang, "Следующий шаг — ", "Келесі қадам — ") + first
-    return _say(st, reply, None, opts)
+    return _say(st, reply, cards or None, opts)
+
+
+def _answer_unrecorded(st, text, lang) -> dict:
+    """The composition axiom outside state bodies: a refusal / violation only in words is put on record first —
+    a written application with an acceptance mark, notes from memory, an open audio / video record."""
+    _fill_slots(st, text, lang)
+    st["facts"]["oral_only"] = True
+    warm = react(st, text, lang) if detect_emotion(text) else ""
+    steps = memory_graph.fixation_steps(lang, st.get("subject"))
+    reply = ((warm + "\n\n") if warm else "") + L(
+        lang, "Понял: это было только на словах — на бумаге пока ничего нет, а обжалуют и доказывают то, что зафиксировано. "
+              "Поэтому первый шаг одинаков для любого случая:",
+        "Түсіндім: бұл тек ауызша болды — қағазда әзірге ештеңе жоқ, ал шағымданатын және дәлелдейтін нәрсе — "
+        "тіркелгені. Сондықтан алғашқы қадам кез келген жағдайда бірдей:") + "\n" + "\n".join(
+        f"{i}. {s}" for i, s in enumerate(steps, 1))
+    reply += "\n\n" + L(lang, "Когда появится письменный ответ — пришлите его, разберём по существу.",
+                         "Жазбаша жауап келгенде — жіберіңіз, мәні бойынша талдаймыз.")
+    offers = _topic_offers(st) if st.get("topic") else ["complaint_general", "eotinish", "other"]
+    return _say(st, reply, None, _offer_opts(offers, lang))
 
 
 def _answer_support(st, text, lang) -> dict:
@@ -1979,6 +2071,18 @@ def step(st: dict, text: str, lang: str = None) -> dict:
     """One user turn (already PII-scrubbed). Mutates st; returns the assistant's turn; the active episode is synced after it."""
     res = _step(st, text, lang)
     _sync_episode(st)
+    t = (text or "").strip()
+    if t and st.get("mode") == "sos":
+        if ("unrecorded" in memory_graph.modalities(t) and st.get("topic") != "akimat"
+                and not re.search(r"письменн|жазбаша", res["reply"]) and st["history"] and st["history"][-1].get("r") == "a"):
+            add = "\n\n" + L(st["lang"], "Важно: сказанное только на словах обжаловать нельзя — сначала зафиксируйте это "
+                                         "письменно (заявление с отметкой о принятии или eOtinish) и запишите по памяти, кто, "
+                                         "когда и что сказал.",
+                               "Маңызды: тек ауызша айтылғанға шағым беруге болмайды — алдымен оны жазбаша тіркеңіз "
+                               "(қабылданғаны туралы белгісі бар өтініш не eOtinish) және кім, қашан, не айтқанын жазып алыңыз.")
+            res["reply"] += add
+            st["history"][-1]["t"] += add
+        memory_graph.update(st, t, res)
     return res
 
 
@@ -2006,9 +2110,16 @@ def _step(st: dict, text: str, lang: str = None) -> dict:
         if res:
             return res
 
-    # several actors in one incident: stay in the episode, liability is individual
-    if st.get("mode") != "appk" and _has_case(st) and _DIFF_PERSON.search(t) and not _RESET.search(t):
-        return _answer_diff_persons(st, t, lang)
+    # Multi-Agent Split: several actors in one message («продавец нагрубил, а охранник толкнул») or «это был другой
+    # человек» inside a case — every actor is qualified on their own; a new sphere parks the current episode first
+    if st.get("mode") != "appk" and not _RESET.search(t):
+        frames = memory_graph.split_agents(t)
+        if memory_graph.several_agents(frames) or (_has_case(st) and _DIFF_PERSON.search(t)):
+            sub = detect(t)
+            if _has_case(st) and sub and st.get("subject") and sub != st["subject"] and not _DIFF_PERSON.search(t):
+                label = _archive(st)
+                return _announce(st, _answer_agents(st, t, frames, lang), label)
+            return _answer_agents(st, t, frames, lang)
 
     # 1) soft reset: «это другая ситуация», «новая тема», «не продавец», «заново», «басқа жағдай» … anywhere in the text
     if _RESET.search(t) or _EXIT.match(t) or _RESTART.match(t) or offer_by_text(t, lang) == "other":
@@ -2076,9 +2187,13 @@ def _step(st: dict, text: str, lang: str = None) -> dict:
         rest = [k for k in (_topic_offers(st) if st.get("topic") else ["complaint_general", "eotinish", "other"]) if k != offer]
         return _say(st, intro, None, _offer_opts(rest, lang), draft)
 
-    # a refusal «only in words» inside a state-body case: the appeal has to be filed in writing first
-    if st.get("topic") == "akimat" and extract_facts(t, lang)["oral_only"]:
-        return _answer_oral_gov(st, t, lang)
+    # the fixation axiom: a refusal / violation «only in words» is put on record first — for a state body with the APPK
+    # norms (eOtinish, art. 64 / 76), for anyone else a written application, notes from memory, an open recording
+    if "unrecorded" in memory_graph.modalities(t) or extract_facts(t, lang)["oral_only"]:
+        if st.get("topic") == "akimat":
+            return _answer_oral_gov(st, t, lang)
+        if _has_case(st) and not (subject and subject != st.get("subject")):
+            return _answer_unrecorded(st, t, lang)
 
     # 3) a follow-up inside the current situation: new facts / «что делать дальше» — build on the slots, never re-ask
     if st.get("subject") and not (subject and subject != st["subject"]) and (

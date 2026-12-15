@@ -68,7 +68,67 @@ def main(rounds: int = 20):
             lat.append(time.perf_counter() - t)
         stage(f"+ {rounds} hybrid searches (FTS5 top-60 + rerank)", t0)
         print(f"   search latency: median {sorted(lat)[len(lat) // 2] * 1000:.0f} ms, max {max(lat) * 1000:.0f} ms")
+    stage2(rounds, t0)
     print(f"embedding cache entries: {len(embedder.get()._cache)}")
+
+
+def stage2(rounds: int, t0) -> None:
+    """V2.0 stage 2 workload: pilot dialogues through the agent (Multi-Agent Split, fixation axiom, memory graph) and
+    web / essay / manifesto answers over synthetic ~200 KB pages (a mock transport: no real network, same parsing)."""
+    import asyncio
+    import httpx
+    import pilot_engine
+    from engine import agent, web_search
+    os.environ.setdefault("SEARCH_CACHE_DB", os.path.join(tempfile.mkdtemp(), "sc.db"))
+    web_search.CACHE_DB = os.environ["SEARCH_CACHE_DB"]
+    para = ("Сторонники считают, что новый подход позволяет экономить до 30% времени и помогает людям. "
+            "Однако критики указывают на риск ошибок и проблемы для малого бизнеса в первые 2 года. ")
+
+    def page(i):
+        body = "".join(f"<p>{para} Абзац {i}.{k}.</p>" for k in range(700))         # ~ 250 KB, capped at 200 KB
+        return (f"<html><head><title>Материал {i}</title><script>{'x' * 5000}</script></head><body><nav>меню</nav>"
+                f"<article>{body}</article><div class='ads'>реклама</div></body></html>")
+
+    def handler(request):
+        host = request.url.host
+        if host == "html.duckduckgo.com":
+            q = request.url.params.get("q", "")
+            items = "".join(f'<div class="result"><a class="result__a" href="https://s{n}.example.kz/{abs(hash(q)) % 997}">'
+                            f'Материал {n}</a><a class="result__snippet">{para[:120]}</a></div>' for n in range(1, 6))
+            return httpx.Response(200, headers={"content-type": "text/html"}, text=f"<html><body>{items}</body></html>")
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=page(host))
+
+    web_search._transport = httpx.MockTransport(handler)
+    dialog = ["Продавец нагрубил мне при возврате, а охранник толкнул меня и устно отказал принять претензию",
+              "у меня есть видео", "что делать дальше?", "там был другой сотрудник, он смеялся"]
+    lat = []
+    for i in range(rounds if pilot_engine.db_ready() else 0):
+        st = pilot_engine.new_state("ru")
+        for msg in dialog:
+            t = time.perf_counter()
+            agent.step(st, msg, "ru")
+            lat.append(time.perf_counter() - t)
+    if lat:
+        stage(f"+ {rounds} pilot dialogues x {len(dialog)} turns (agents, graph)", t0)
+        print(f"   pilot turn latency: median {sorted(lat)[len(lat) // 2] * 1000:.0f} ms, max {max(lat) * 1000:.0f} ms")
+    lat = []
+    for i in range(rounds):
+        st = pilot_engine.new_state("ru")
+        t = time.perf_counter()
+        agent.step(st, f"Как приготовить плов в казане, вариант {i}?", "ru")
+        lat.append(time.perf_counter() - t)
+    stage(f"+ {rounds} web answers (3 pages x 200 KB, selectolax)", t0)
+    print(f"   web answer latency (mock network): median {sorted(lat)[len(lat) // 2] * 1000:.0f} ms, max {max(lat) * 1000:.0f} ms")
+    lat = []
+    for i in range(rounds):
+        st = pilot_engine.new_state("ru")
+        t = time.perf_counter()
+        agent.step(st, (f"Напиши эссе о четырёхдневной рабочей неделе, вариант {i}" if i % 2 else
+                        f"Манифест Arnur о чистом городе, вариант {i}"), "ru")
+        lat.append(time.perf_counter() - t)
+    stage(f"+ {rounds} essays / manifestos (5 sources each)", t0)
+    print(f"   essay latency (mock network): median {sorted(lat)[len(lat) // 2] * 1000:.0f} ms, max {max(lat) * 1000:.0f} ms")
+    asyncio.run(asyncio.sleep(0))
 
 
 if __name__ == "__main__":

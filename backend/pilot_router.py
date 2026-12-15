@@ -6,7 +6,8 @@ POST /api/pilot/clear          {sid} -> deletes the encrypted row (the only way 
 
 Zero-PII: the message goes through pii.scrub_pii BEFORE the engine and before encryption; the
 session_key is used in memory only (crypto_state never stores it). Endpoints are sync `def`, so
-FastAPI runs them in the thread pool and the event loop (Gemini queue, SSE) is never blocked.
+FastAPI runs them in the thread pool and the event loop (Gemini queue, SSE) is never blocked; a web / essay turn
+(engine/agent.py) runs its network part on the event loop through anyio.from_thread with the query PII-scrubbed.
 Does not touch gemini.py / moderation.py or the K-Ai APPK endpoints.
 """
 import os
@@ -18,6 +19,7 @@ from pydantic import BaseModel, Field
 
 import crypto_state as cs
 import pilot_engine as eng
+from engine import agent
 from pii import scrub_pii
 
 router = APIRouter()
@@ -100,7 +102,7 @@ def pilot_step(body: StepIn):
         if key_out:
             out["key"] = key_out
         return out
-    turn = eng.step(state, message, lang)
+    turn = agent.step(state, message, lang)   # legal | web | essay (engine/agent.py)
     if hidden and state["history"]:
         for m in reversed(state["history"]):
             if m["r"] == "u":

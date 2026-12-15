@@ -52,12 +52,14 @@
 .kw-dots i:nth-child(2) { animation-delay: .2s; } .kw-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes kw-blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 
-.kw-card { box-sizing: border-box; width: 100%; margin: 0; padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline); box-shadow: var(--kw-cardshadow); outline: 0;
+.kw-card { box-sizing: border-box; width: 100%; display: flex; flex-direction: column; align-items: flex-start; margin: 0; padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline); box-shadow: var(--kw-cardshadow); outline: 0;
   border-radius: 12px; white-space: normal; font-size: 13px; }
 .kw-ref { font-weight: 600; margin-bottom: 4px; }
+.kw-site { color: var(--kw-muted); font-size: 12px; margin: -2px 0 6px; }
+.kw-go.kw-src { background: #0ea5e9; } .kw-go.kw-src:hover { background: #0284c7; }
 .kw-quote { opacity: .9; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .kw-quote mark { background: var(--kw-mark); color: var(--kw-mark-fg); border-bottom: 1px solid var(--kw-mark-line); padding: 0 2px; border-radius: 3px; }
-.kw-go { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 999px; background: #10b981; color: #fff !important; text-decoration: none; font-weight: 600; font-size: 12px; }
+.kw-go { display: inline-block; margin-top: auto; padding-top: 3px; align-self: flex-start; padding: 3px 10px; border-radius: 999px; background: #10b981; color: #fff !important; text-decoration: none; font-weight: 600; font-size: 12px; }
 .kw-go:hover { background: #059669; }
 
 .kw-draft { box-sizing: border-box; width: 100%; margin: 0; padding: 9px 11px; background: var(--kw-cardbg); border: 1px solid var(--kw-cardline);
@@ -120,5 +122,9 @@
   :root:not([data-theme]) .kw-banner-full { color: #8fe9d6; }
 }
 @media (prefers-reduced-motion: reduce) { .kw-banner-open { transition: none; } }
-/* the footer (quick replies + composer) shares the messages background: one surface under the header */
-.kw-opts, .kw-form-wrap { background: transparent; border-top: none; }
+/* the footer (quick replies + composer) shares the messages background: one seamless surface under the header —
+   #f3f5f7 in the light theme, the site's own background in the dark one */
+:root:not([data-theme="dark"]) .kw-root { --kw-logbg: #f3f5f7; }
+:root[data-theme="dark"] .kw-root { --kw-logbg: var(--bg, #121418); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .kw-root { --kw-logbg: var(--bg, #121418); } }
+.kw-opts, .kw-form-wrap { background: var(--kw-logbg); border-top: none; }

@@ -48,6 +48,14 @@ backend/                       FastAPI-приложение (на сервере
                                инференс по одному тексту (динамическая INT8 зависит от батча)
     search.py                  гибрид: FTS5 top-60 -> реранк (косинус + bm25-ранг + пересечение лемм)
     appk_local.py              локальный анализатор АППК (контракт gemini.analyze), AI_ENGINE=local в .env
+    web_search.py              веб-каскад без API: DDG HTML -> Startpage (-> Google только opt-in, WEB_ENGINES); антибот/429/202 ->
+                               следующий движок, капчи не обходим; Single-Flight; кэш data/search_cache.db (WAL + zstd, TTL 6 ч / 7 дн);
+                               httpx.stream ≤ 200 КБ, SSRF-защита; selectolax-профили adilet/tengrinews/zakon/informburo; PRF
+    synthesizer.py             экстрактивный синтез (BM25 + косинус + LexRank) и «Референт-соавтор»: howto/news/reference,
+                               эссе «Введение -> Тезис -> Антитезис -> Синтез -> Вывод», манифест «Arnur»; маркировка ст. 21 первой
+    memory_graph.py            Multi-Agent Split, модальности unrecorded/documented/aggravated (аксиома письменной фиксации),
+                               граф эпизода st["g"] (≤ 60 узлов, без свободного текста), классификатор мета/эмоций
+    agent.py                   роутер интентов legal | web | essay для /api/pilot/step (юр. сигналы всегда -> старый движок)
     build_model.py             сборка INT8 ONNX из официальных safetensors (только на ПК разработчика, не на сервере)
     measure_rss.py             замер RSS с прогретым движком
   models/rubert-tiny2-int8/    model.onnx + vocab.txt (в .gitignore, ~29 МБ), NOTICE (ревизия, лицензия MIT, SHA-256)
@@ -132,6 +140,7 @@ pilot_appk.build_draft → (5) удаление gemini.py, ключей из `.e
 
 ## 6. Деплой и эксплуатация
 
+* Тесты Этапа 2: `test_engine_stage2.py` (сеть — только httpx.MockTransport).
 * Регрессии пилота: `backend/tests/test_pilot_golden.py` (эталоны в `tests/golden/pilot_golden.json`). Data-часть
   (поиск, тон, диалоги) сверяется только при совпадении отпечатка codes_rk.db + лексикона; после субботнего
   ресинка кодексов — SKIP до осознанной перезаписи `--update` на сервере. Тесты движка: `test_engine_local.py`.

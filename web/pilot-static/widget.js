@@ -1,23 +1,23 @@
-// Floating chat widget «Online · Поговорить с нейросетью» for the main page. Talks to /api/pilot/step with the same
+// Floating chat widget «Online · Когнитивный ИИ без выдумок» for the main page. Talks to /api/pilot/step with the same
 // localStorage session as /pilot-agent (pilot.sid / pilot.key). No inline code (strict CSP), no innerHTML for data.
 (function () {
   "use strict";
   var LS_SID = "pilot.sid", LS_KEY = "pilot.key", LS_OPEN = "pilot.widget.open", LS_LIST = "pilot.sessions";
   var T = {
-    ru: { pill: "Поговорить с нейросетью", online: "Online", full: "Во весь экран ↗", close: "Свернуть", ph: "Опишите ситуацию…",
-          send: "Отправить", think: "Обдумываю…", err: "Не удалось отправить. Попробуйте ещё раз.", open: "Әділет ↗",
+    ru: { pill: "Когнитивный ИИ без выдумок", online: "Online", full: "Во весь экран ↗", close: "Свернуть", ph: "Опишите ситуацию…",
+          send: "Отправить", think: "Обдумываю…", err: "Не удалось отправить. Попробуйте ещё раз.", open: "Әділет ↗", src: "Источник ↗",
           mismatch: "Сессия открыта в другом браузере. Начать новую?", hello: "Здравствуйте! Расскажите, что случилось.",
-          bTitle: "Поговорить с нейросетью, разработанной Khalen", bOpen: "Открыть чат", name: "Khalen AI · Нейросеть",
+          bTitle: "Поговорить с когнитивным ИИ от Khalen — ИИ без выдумок", bOpen: "Открыть чат", name: "Khalen AI · Когнитивный ИИ",
           newchat: "+ Новый чат", draft: "Черновик документа", copy: "Копировать", copied: "Скопировано", bSub: "Правовой и аналитический ассистент · 6 кодексов РК · Конфиденциально" },
-    kz: { pill: "Нейрожеліден сұрау", online: "Online", full: "Толық экран ↗", close: "Жию", ph: "Жағдайды сипаттаңыз…",
-          send: "Жіберу", think: "Ойланып жатырмын…", err: "Жіберілмеді. Қайталап көріңіз.", open: "Әділет ↗",
+    kz: { pill: "Ойдан шығармайтын когнитивті ЖИ", online: "Online", full: "Толық экран ↗", close: "Жию", ph: "Жағдайды сипаттаңыз…",
+          send: "Жіберу", think: "Ойланып жатырмын…", err: "Жіберілмеді. Қайталап көріңіз.", open: "Әділет ↗", src: "Дереккөз ↗",
           mismatch: "Сессия басқа браузерде ашық. Жаңасын бастау керек пе?", hello: "Сәлеметсіз бе! Не болғанын айтыңыз.",
-          bTitle: "Khalen әзірлеген нейрожелімен сөйлесу", bOpen: "Чатты ашу", name: "Khalen AI · Нейрожелі",
+          bTitle: "Khalen әзірлеген когнитивті ЖИ-мен сөйлесу — ойдан шығармайтын ЖИ", bOpen: "Чатты ашу", name: "Khalen AI · Когнитивті ЖИ",
           newchat: "+ Жаңа чат", draft: "Құжат жобасы", copy: "Көшіру", copied: "Көшірілді", bSub: "Құқықтық және талдамалық көмекші · ҚР 6 кодексі · Құпия" },
     en: { pill: "Talk to the AI", online: "Online", full: "Full screen ↗", close: "Minimize", ph: "Describe your situation…",
-          send: "Send", think: "Thinking…", err: "Could not send. Please try again.", open: "Adilet ↗",
+          send: "Send", think: "Thinking…", err: "Could not send. Please try again.", open: "Adilet ↗", src: "Source ↗",
           mismatch: "The session is open in another browser. Start a new one?", hello: "Hello! Tell me what happened.",
-          bTitle: "Talk to AI developed by Khalen", bOpen: "Open chat", name: "Khalen AI · Neural Network",
+          bTitle: "Talk to Khalen's cognitive AI — no made-up answers", bOpen: "Open chat", name: "Khalen AI · Cognitive AI",
           newchat: "+ New chat", draft: "Document draft", copy: "Copy", copied: "Copied", bSub: "Legal and analytical assistant · 6 codes of Kazakhstan · Confidential" }
   };
   var busy = false, root, pill, panel, log, opts, input, loaded = false;
@@ -49,6 +49,12 @@
   function safeLink(url, text) {
     var a = el("a", null, text);
     if (/^https:\/\/adilet\.zan\.kz\//.test(url || "")) { a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    return a;
+  }
+
+  function extLink(url, text) {          // an open web source: any https page, no referrer, never a script URL
+    var a = el("a", null, text);
+    if (/^https:\/\/[^\s"<>]+$/.test(url || "")) { a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer nofollow ugc"; a.referrerPolicy = "no-referrer"; }
     return a;
   }
 
@@ -85,6 +91,10 @@
       } else { q.textContent = c.quote; }
       box.appendChild(q);
       if (c.url) { var a = safeLink(c.url, t("open")); a.className = "kw-go"; box.appendChild(a); }
+    } else if (c.type === "source") {     // an open web source of a web / essay answer
+      box.appendChild(el("div", "kw-ref", "[" + c.n + "] " + (c.title || "")));
+      if (c.site) box.appendChild(el("div", "kw-site", c.site));
+      if (c.url) { var s = extLink(c.url, t("src")); s.className = "kw-go kw-src"; box.appendChild(s); }
     } else {
       box.appendChild(el("div", "kw-ref", c.ref || c.title || c.label || ""));
       if (c.url) { var b = safeLink(c.url, t("open")); b.className = "kw-go"; box.appendChild(b); }

@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SUITES = ["test_pii", "test_google", "test_username", "test_admin", "test_messages", "test_sleep", "test_sos",
           "test_photos", "test_reports", "test_telegram", "test_access", "test_legal", "test_security", "test_register",
           "test_family_sos", "test_seo", "test_smas", "test_modules", "test_password_reset", "test_admin_ban", "test_ai_moderation", "test_login_email",
-          "test_pilot_golden", "test_engine_local"]
+          "test_pilot_golden", "test_engine_local", "test_engine_stage2"]
 PROD_PHOTOS = "/opt/khalen-k/data/sos_photos"
 
 

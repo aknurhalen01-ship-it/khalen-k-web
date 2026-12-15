@@ -4,7 +4,7 @@
   "use strict";
   var LS_SID = "pilot.sid", LS_KEY = "pilot.key", LS_LANG = "pilot.lang", LS_LIST = "pilot.sessions";
   var T = {
-    ru: { name: "Khalen AI · Нейросеть", hello: "Чем я могу помочь?", newchat: "+ Новый чат", recent: "Недавние",
+    ru: { name: "Khalen AI · Когнитивный ИИ", hello: "Чем я могу помочь?", newchat: "+ Новый чат", recent: "Недавние",
       untitled: "Новый чат", del: "Удалить чат", menu: "Меню",
       privacy: "Khalen AI может ошибаться — сверяйте нормы по ссылке на Әділет. Не юридическая консультация. История зашифрована, ключ — только в этом браузере.",
       starters: ["Продавец нагрубил при возврате товара", "В акимате отказали устно", "Задерживают зарплату на работе",
@@ -12,10 +12,10 @@
       label: "Сообщение", ph: "Опишите ситуацию…", send: "Отправить",
       sending: "Секунду…", confirm: "Удалить этот чат? Отменить нельзя.",
       mismatch: "Ключ в этом браузере не подходит к сохранённому чату. Начать новый?", err: "Ошибка: ", pii: "скрыто личных данных: ",
-      copy: "Копировать", copied: "Скопировано", draft: "Черновик документа", art: "ст.", open: "Текст на adilet.zan.kz",
+      copy: "Копировать", copied: "Скопировано", draft: "Черновик документа", art: "ст.", open: "Текст на adilet.zan.kz", source: "Открыть источник",
       highlight: "Открыть и подсветить в Әділет ↗", article: "Вся статья",
       think: ["Разбираю детали ситуации…", "Проверяю нормы 6 кодексов РК (Әділет)…", "Собираю план действий…"] },
-    kz: { name: "Khalen AI · Нейрожелі", hello: "Қандай көмек қажет?", newchat: "+ Жаңа чат", recent: "Соңғылар",
+    kz: { name: "Khalen AI · Когнитивті ЖИ", hello: "Қандай көмек қажет?", newchat: "+ Жаңа чат", recent: "Соңғылар",
       untitled: "Жаңа чат", del: "Чатты жою", menu: "Мәзір",
       privacy: "Khalen AI қателесуі мүмкін — нормаларды Әділет сілтемесі арқылы тексеріңіз. Заң кеңесі емес. Тарих шифрланған, кілт тек осы браузерде.",
       starters: ["Сатушы тауарды қайтарғанда дөрекілік көрсетті", "Әкімдікте ауызша бас тартты", "Жұмыста жалақыны кешіктіреді",
@@ -23,10 +23,10 @@
       label: "Хабарлама", ph: "Жағдайды сипаттаңыз…", send: "Жіберу",
       sending: "Бір сәт…", confirm: "Осы чатты жою керек пе? Қайтару мүмкін емес.",
       mismatch: "Осы браузердегі кілт сақталған чатқа сәйкес келмейді. Жаңасын бастау керек пе?", err: "Қате: ", pii: "жасырылған жеке деректер: ",
-      copy: "Көшіру", copied: "Көшірілді", draft: "Құжат жобасы", art: "бап", open: "adilet.zan.kz мәтіні",
+      copy: "Көшіру", copied: "Көшірілді", draft: "Құжат жобасы", art: "бап", open: "adilet.zan.kz мәтіні", source: "Дереккөзді ашу",
       highlight: "Әділетте ашып, белгілеу ↗", article: "Бүкіл бап",
       think: ["Жағдайдың егжей-тегжейін талдаймын…", "ҚР 6 кодексінің нормаларын тексеремін (Әділет)…", "Әрекет жоспарын құрастырамын…"] },
-    en: { name: "Khalen AI · Neural Network", hello: "How can I help you?", newchat: "+ New chat", recent: "Recent",
+    en: { name: "Khalen AI · Cognitive AI", hello: "How can I help you?", newchat: "+ New chat", recent: "Recent",
       untitled: "New chat", del: "Delete chat", menu: "Menu",
       privacy: "Khalen AI can make mistakes — check the norms via the Adilet link. Not legal advice. History is encrypted; the key stays in this browser only.",
       starters: ["A seller was rude when I returned an item", "The akimat refused me verbally", "My salary is being delayed",
@@ -34,7 +34,7 @@
       label: "Message", ph: "Describe your situation…", send: "Send",
       sending: "One moment…", confirm: "Delete this chat? This cannot be undone.",
       mismatch: "The key in this browser does not match the saved chat. Start a new one?", err: "Error: ", pii: "personal data hidden: ",
-      copy: "Copy", copied: "Copied", draft: "Document draft", art: "Art.", open: "Text on adilet.zan.kz",
+      copy: "Copy", copied: "Copied", draft: "Document draft", art: "Art.", open: "Text on adilet.zan.kz", source: "Open source",
       highlight: "Open and highlight on Adilet ↗", article: "Whole article",
       think: ["Looking into the details…", "Checking the 6 codes of Kazakhstan (Adilet)…", "Putting together an action plan…"] }
   };
@@ -63,6 +63,12 @@
   function safeLink(href, text) {
     var a = el("a", null, text);
     if (/^https:\/\/adilet\.zan\.kz\//.test(href || "")) { a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    return a;
+  }
+
+  function extLink(url, text) {          // an open web source: any https page, no referrer, never a script URL
+    var a = el("a", null, text);
+    if (/^https:\/\/[^\s"<>]+$/.test(url || "")) { a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer nofollow ugc"; a.referrerPolicy = "no-referrer"; }
     return a;
   }
 
@@ -183,6 +189,14 @@
       n.appendChild(el("p", null, c.summary));
       var p = el("p", "arts"); p.appendChild(safeLink(c.url, t.open)); n.appendChild(p);
       return n;
+    }
+    if (c.type === "source") {                   // an open web source of a web / essay answer
+      var sc = el("div", "card source");
+      sc.appendChild(el("h3", null, "[" + c.n + "] " + c.title));
+      if (c.site) sc.appendChild(el("p", "src-site", c.site));
+      var sr = el("p", "src-links"), sl = extLink(c.url, t.source); sl.className = "btn small ghost"; sr.appendChild(sl);
+      sc.appendChild(sr);
+      return sc;
     }
     if (c.type === "violation") {
       var v = el("div", "card " + (c.sev || "info"));
