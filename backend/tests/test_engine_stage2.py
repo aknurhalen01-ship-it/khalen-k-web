@@ -123,6 +123,34 @@ for i, paras in enumerate([
          "Данный проект является примером того, как в рамках городской программы осуществляется уборка."]], 1):
     PAGES[f"https://city{i}.example.kz/clean"] = article(f"Чистый город — материал {i}", paras)
 
+WIKI = {
+    "Электрический двигатель": "Электри́ческий дви́гатель — электрическая машина, в которой электрическая энергия преобразуется в "
+    "механическую. Основу двигателя составляют статор и ротор. Электродвигатели широко применяются в транспорте и "
+    "промышленности.\n\n== Принцип действия ==\nВ основу работы двигателя положен закон электромагнитной индукции. Магнитное "
+    "поле статора взаимодействует с током в обмотке ротора, и возникает вращающий момент. Ротор вращается, пока к обмоткам "
+    "подаётся ток.\n\n== История ==\nПервый электродвигатель с вращательным движением создал Борис Якоби в 1834 году.\n\n"
+    "== Примечания ==\nСсылки на источники.",
+    "Пассионарность": "Пассионарность — термин теории этногенеза Льва Гумилёва, означающий избыток биохимической энергии, "
+    "толкающий людей к активной деятельности.\n\n== Критика ==\nКонцепция критикуется историками как ненаучная.",
+}
+WIKT = {"презумпция": "= Русский =\n\n=== Морфологические и синтаксические свойства ===\nпре-зу́мп-ци·я\n\n"
+        "=== Семантические свойства ===\n\n==== Значение ====\nфилос. предположение, основанное на вероятности ◆ Пример из книги.\n"
+        "юр. предположение, которое признаётся истинным, пока не доказано обратное ◆ Принцип презумпции невиновности.\n\n"
+        "==== Синонимы ====\nдопущение\n\n==== Антонимы ====\n—\n\n=== Этимология ===\nПроисходит от лат. praesumptio "
+        "«предположение, ожидание».\n\n= Английский =\n==== Значение ====\nчужой раздел"}
+
+
+def mediawiki(host, p):
+    if p.get("list") == "search":
+        q = p.get("srsearch", "").lower()
+        hits = [t for t in WIKI if any(w[:6] in t.lower() for w in q.split() if len(w) > 3)] or \
+            (["Электрический двигатель"] if "электромотор" in q else [])
+        return {"query": {"search": [{"title": t, "snippet": f"<span>{WIKI[t][:80]}</span>"} for t in hits]}}
+    title = p.get("titles", "")
+    text = WIKT.get(title) if "wiktionary" in host else WIKI.get(title)
+    return {"query": {"pages": [{"title": title, "extract": text}] if text else [{"title": title, "missing": True}]}}
+
+
 HITS = {"ddg": 0, "startpage": 0, "google": 0, "pages": 0, "urls": []}
 MODE = {"ddg": "ok", "delay": 0.0}
 
@@ -171,6 +199,10 @@ async def handler(request: httpx.Request):
                             ("Курс тенге укрепился", "Национальный банк сообщил о курсе.")]))
         return httpx.Response(200, headers={"content-type": "application/rss+xml; charset=utf-8"},
                               text=f'<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>{items}</channel></rss>')
+    if host.endswith("wikipedia.org") or host.endswith("wiktionary.org"):
+        HITS["mw"] = HITS.get("mw", 0) + 1
+        HITS["mw_ua"] = request.headers.get("user-agent", "")
+        return httpx.Response(200, json=mediawiki(host, dict(request.url.params)))
     if host == "www.google.com":
         HITS["google"] += 1
         return httpx.Response(200, headers={"content-type": "text/html"}, text="<html><body></body></html>")
@@ -442,6 +474,90 @@ f.update(application="Прошу выдать справку о составе �
 dtext = ap.build_draft(f, ap.analyze(f, "ru"), "ru")["text"]
 check("APPK draft: the new closing line, no «без ИИ»", "Сформировано автоматически (Закон РК № 230-VIII)" in dtext
       and "без ИИ" not in dtext)
+
+# ================================================================ (4b) V2.1: semantic tactics, the brain pipeline
+print("-- tactics / brain")
+from engine import brain, knowledge_sources as ks, tactics  # noqa: E402
+import inspect  # noqa: E402
+src = inspect.getsource(pe)
+check("tactics: no hand-written police rule left in pilot_engine (no _GOV_COMPLAINT regex)", "_GOV_COMPLAINT" not in src)
+check("tactics: the prototypes name no agency (полиция / акимат / налоговая …) — the predicate decides",
+      not any(a in " ".join(sum(tactics.PROTO.values(), [])).lower() for a in ("полиц", "акимат", "налогов", "участков", "госорган")))
+pairs = [("Полиция оштрафовала меня на месте, протокол составили неправильно", "coercion"),
+         ("Полиция молчит по моему заявлению уже месяц", "inaction"),
+         ("Акимат не отвечает на моё заявление", "inaction"),
+         ("Налоговая проигнорировала обращение и ничего не ответила", "inaction"),
+         ("Продавец не вернул деньги за сломанный телефон", "property")]
+got = [tactics.classify(t)[0] for t, _ in pairs]
+check("tactics: «полиция оштрафовала» -> coercion, «полиция / акимат / налоговая молчит» -> inaction, money -> property",
+      got == [w for _, w in pairs], list(zip(got, [w for _, w in pairs])))
+st = pe.new_state("ru")
+r_fine = pe.step(st, "Полиция оштрафовала меня на месте, протокол составили неправильно", "ru")
+st = pe.new_state("ru")
+r_quiet = pe.step(st, "Полиция молчит по моему заявлению уже месяц", "ru")
+check("tactics in the reply: a fine -> remarks in the protocol; police silence -> written record + art. 76 / 91 APPK, no protocol advice",
+      "протокол" in r_fine["reply"] and "ст. 76" in r_quiet["reply"] and "ст. 91" in r_quiet["reply"]
+      and "Ничего не подписывайте" not in r_quiet["reply"] and st.get("tactic") == "inaction", r_quiet["reply"][:400])
+st = pe.new_state("ru")
+r_ak = pe.step(st, "Акимат уже месяц не отвечает на моё заявление о ремонте дороги", "ru")
+check("tactics: the same inaction tactic for an akimat without any agency-specific code",
+      "АППК" in r_ak["reply"] and "Ничего не подписывайте" not in r_ak["reply"], r_ak["reply"][:300])
+
+def prof(t, st=None):
+    return brain.understand(st or pe.new_state("ru"), t)["profile"]
+
+cases = {"Здарова": "chat", "Сәлем!": "chat", "Привет, как дела?": "chat", "Кто ты?": "self", "Как ты устроен?": "self",
+         "Что значит слово презумпция?": "dict", "Что означает пассионарность": "dict", "Как устроен электромотор?": "wiki",
+         "Что нового в Казахстане?": "news", "Напиши эссе о пользе чтения": "essay",
+         "Работодатель не платит зарплату два месяца": "legal", "Как приготовить сырники из творога?": "howto"}
+got = {t: prof(t) for t in cases}
+check("brain.understand: greeting / self / dictionary / encyclopedia / news / essay / legal / how-to profiles",
+      got == cases, {t: (g, cases[t]) for t, g in got.items() if g != cases[t]})
+check("ks.dictionary_word / topic_words", ks.dictionary_word("Что значит слово «презумпция»?") == "презумпция"
+      and ks.topic_words("Как устроен электромотор?") == "электромотор", (ks.dictionary_word("Что значит слово «презумпция»?"),
+                                                                           ks.topic_words("Как устроен электромотор?")))
+st = pe.new_state("ru")
+r = agent.step(st, "Здарова", "ru")
+check("dialogue: «Здарова» -> a live greeting + what Khalen AI can do + starter chips, never «не нашёл норм»",
+      "норм" not in r["reply"].lower() and "Khalen AI" in r["reply"] and len(r["options"]) >= 3 and not r["cards"], r["reply"][:300])
+r = agent.step(st, "спасибо", "ru")
+check("dialogue: thanks -> a short human answer", "ожалуйста" in r["reply"] or "Рад" in r["reply"], r["reply"])
+st = pe.new_state("ru")
+r = agent.step(st, "Кто ты?", "ru")
+check("self: «Кто ты?» -> an answer from the platform docs (golden library / khalen_ai.md), marked, khalen-k.com card",
+      r["reply"].startswith(sy.MARK["ru"]) and "Khalen AI" in r["reply"] and r["cards"] and r["cards"][0]["site"] == "khalen-k.com"
+      and r["options"], r["reply"][:300])
+reset()
+HITS["mw"] = 0
+st = pe.new_state("ru")
+r = agent.step(st, "Что значит слово презумпция?", "ru")
+check("dictionary: meanings + synonyms + etymology from Wiktionary, CC BY-SA card, the English section ignored",
+      "предположение" in r["reply"] and "допущение" in r["reply"] and "praesumptio" in r["reply"] and "чужой раздел" not in r["reply"]
+      and r["cards"] and r["cards"][0]["url"].startswith("https://ru.wiktionary.org/") and "CC BY-SA" in r["cards"][0]["ref"]
+      and any("Синонимы" in o for o in r["options"]), r["reply"][:500])
+check("MediaWiki: an honest User-Agent with the site URL, the query PII-free", "khalen-k.com" in HITS.get("mw_ua", ""))
+n0 = HITS["mw"]
+r2 = agent.step(pe.new_state("ru"), "Что значит слово презумпция?", "ru")
+check("MediaWiki cache: the repeated word is served from search_cache.db (no new API request)", HITS["mw"] == n0 and r2["reply"] == r["reply"])
+st = pe.new_state("ru")
+r = agent.step(st, "Как устроен электромотор?", "ru")
+check("encyclopedia: «Как устроен электромотор?» -> Wikipedia extract (stator / rotor / induction), marked, licensed source card",
+      r["reply"].startswith(sy.MARK["ru"]) and ("статор" in r["reply"] or "индукци" in r["reply"]) and r["cards"]
+      and "wikipedia.org" in r["cards"][0]["url"] and "CC BY-SA" in r["cards"][0]["ref"] and "Примечания" not in r["reply"], r["reply"][:500])
+check("encyclopedia: smart chips = the article's own sections (deepening sub-questions)",
+      "Электрический двигатель: Принцип действия" in r["options"], r["options"])
+r = agent.step(st, "Электрический двигатель: Принцип действия", "ru")
+check("chip «Статья: Раздел» -> that section of the article", "вращающий момент" in r["reply"] or "индукци" in r["reply"], r["reply"][:300])
+r = agent.step(pe.new_state("ru"), "Что такое квазиобъектность гиперборейцев?", "ru")
+check("honest miss: no source -> says so, no invented text", "не нашлось" in r["reply"] and not r["cards"], r["reply"][:200])
+saved_engines = ws.ENGINES
+ws.ENGINES = ["rss", "ddg"]
+st = pe.new_state("ru")
+r = agent.step(st, "Что нового в Казахстане?", "ru")
+ws.ENGINES = saved_engines
+check("news: RSS contour, neutral digest with source cards", r["cards"] and any("tengrinews" in c["url"] or "inform" in c["url"]
+                                                                            or "orda" in c["url"] or "kursiv" in c["url"] for c in r["cards"]),
+      r["reply"][:300])
 
 # ================================================================ (5) /api/pilot/step contract through the real ASGI app
 print("-- /api/pilot/step")

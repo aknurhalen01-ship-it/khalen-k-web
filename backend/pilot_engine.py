@@ -45,7 +45,7 @@ def L(lang, ru, kz):
 # One implementation for the chat, the APPK check and the FTS5 index: engine/text.py (the legacy stemmer, unchanged)
 from engine.text import STOP_CHAT as _STOP, norm_text, stem, stem_string  # noqa: E402,F401  (sync_codes / build_lexicon)
 from engine.text import tokens as _tokens  # noqa: E402
-from engine import memory_graph  # noqa: E402
+from engine import memory_graph, tactics  # noqa: E402
 
 
 def tokens(text: str) -> list[str]:
@@ -989,12 +989,28 @@ LOOKAHEAD = {
 }
 
 
+TACTIC_AHEAD = {
+    "inaction": [("t_written", "Устное «приходите позже» срок не запускает: срок ответа идёт только с даты регистрации письменного "
+                               "обращения — без номера регистрации жаловаться не на что.",
+                  "Ауызша «кейін келіңіз» мерзімді бастамайды: жауап мерзімі тек жазбаша жолданым тіркелген күннен басталады.", None)],
+    "coercion": [("t_protocol", "В протоколе могут заранее вписать «с нарушением согласен» — прочитайте всё и своей рукой напишите "
+                                "«не согласен» и свои объяснения.",
+                  "Хаттамаға алдын ала «бұзушылықпен келісемін» деп жазуы мүмкін — бәрін оқып, өз қолыңызбен «келіспеймін» деп жазыңыз.",
+                  None)],
+    "property": [("t_claim", "Другая сторона может сказать, что претензии не получала, — отправляйте так, чтобы осталась отметка "
+                             "о вручении.", "Екінші тарап талап-арызды алмадым деуі мүмкін — табыс етілгені туралы белгі қалатындай жіберіңіз.",
+                  None)],
+}
+
+
 def lookahead(st, lang, skip_used=True) -> str:
     """One short warning about the other side's typical move, never about evidence the user already has."""
     subj = st.get("subject") or "general"
     act = st.get("action")
     if st.get("self_role"):                      # the user is the worker: the other side's moves are a client's, not an institution's
         pools = LOOKAHEAD["staff"]
+    elif st.get("tactic"):                       # the situation's tactic overrides the scenario: its own warnings
+        pools = list(TACTIC_AHEAD[st["tactic"]])
     else:
         pools = LOOKAHEAD.get(f"{subj}/{act}", []) + LOOKAHEAD.get(f"*/{act}", [])
         pools += LOOKAHEAD["person"] if st.get("party") == "person" else LOOKAHEAD.get(subj, [])
@@ -1177,23 +1193,20 @@ def new_state(lang: str) -> dict:
     return st
 
 
-# a general complaint about the police or a state body (inaction, a refused / ignored application, red tape), not a
-# dispute over a fine or a protocol: the APPK RK goes first — the complaint against an administrative action / inaction
-_GOV_COMPLAINT = re.compile(r"жалоб|пожаловат|бездейств|не реагир|не отреагир|не ответ|отписк|игнорир|волокит|не (принял|приняли|"
-                            r"зарегистрир)|затягива|не выда\w*|отказал\w* (в|выдать|принять)|не рассмотр|шағым|әрекетсіз|жауап бермеді", re.I)
 APPK_FIRST = (["appk"], "жалоба на административный акт административное действие бездействие должностного лица подается",
               "әкімшілік актіге әкімшілік әрекетке әрекетсіздікке шағым беріледі")
 
 
 def gov_complaint(topic, user_text) -> bool:
-    return topic in ("police", "akimat") and bool(_GOV_COMPLAINT.search(norm_text(user_text or "")))
+    """A public body + a situation whose VECTOR is «inaction / brush-off» (engine/tactics.py): the APPK RK governs it."""
+    return topic in tactics.PUBLIC_BODIES and tactics.classify(user_text or "")[0] == "inaction"
 
 
 def _norms_for(topic, user_text, lang) -> list[dict]:
     hits, seen = [], set()
     queries = list(S[topic]["q"]) if topic else []
-    if topic == "police" and gov_complaint(topic, user_text):
-        queries = [APPK_FIRST] + queries[:2]          # APPK RK first, then the KoAP norms of the police scenario
+    if queries and not any("appk" in cs for cs, _, _ in queries) and gov_complaint(topic, user_text):
+        queries = [APPK_FIRST] + queries[:2]          # APPK RK first, then the scenario's own norms
     for codes, q_ru, q_kz in queries:
         for h in search_units(q_kz if lang == "kz" else q_ru, codes, lang, k=1):
             if h["uid"] not in seen:
@@ -1281,7 +1294,9 @@ def _answer_topic(st, topic, text, lang) -> dict:
         hits = (pinned + [h for h in hits if (h["code"], h["num"]) not in keys])[:3]
     cards = [norm_card(h, lang) for h in hits]
     st["last_norms"] = cards
-    steps = "\n".join(f"{i}. {L(lang, *s)}" for i, s in enumerate(sc["steps"], 1))
+    tac = tactics.for_scenario(topic, text)          # the situation's vector, not the agency's name
+    st["tactic"] = tac
+    steps = "\n".join(f"{i}. {L(lang, *s)}" for i, s in enumerate(tactics.STEPS[tac] if tac else sc["steps"], 1))
     known = _facts_line(st, lang)
     hello = " ".join(x for x in [mirror(st, text, lang), react(st, text, lang, fallback=sc["hello"])] if x)
     reply = (hello + "\n\n" + (L(lang, f"Я учёл: {known}.\n\n", f"Ескердім: {known}.\n\n") if known else "")
@@ -1290,8 +1305,8 @@ def _answer_topic(st, topic, text, lang) -> dict:
                            "Нақты дәйексөзі бар нормалар — төменде; түйме Әділетті ашып, қажетті тармақшаны белгілейді.") if cards else
                 "\n\n" + L(lang, "(База кодексов сейчас недоступна — нормы покажу, когда она обновится.)",
                            "(Кодекстер базасы қазір қолжетімсіз.)"))
-             + "\n\n" + L(lang, *sc["ask"]))
-    opts = [L(lang, *o) for o in sc["ask_opts"]] + _offer_opts(sc["offers"], lang)
+             + "\n\n" + L(lang, *(tactics.ASK[tac][0] if tac else sc["ask"])))
+    opts = [L(lang, *o) for o in (tactics.ASK[tac][1] if tac else sc["ask_opts"])] + _offer_opts(sc["offers"], lang)
     return _say(st, reply, cards, opts[:5])
 
 
@@ -2040,6 +2055,7 @@ def _answer_consult(st, text, intent, subject, lang) -> dict:
 
 
 def _triage(st, text, lang) -> dict:
+    st["tactic"] = None                            # a new situation: its tactic is decided again (_answer_topic)
     tone, _inten, gated = detect_tone(text)
     if gated:                                      # a pasted statute: find it, no emotional reaction
         return _answer_free(st, text, lang, gated=True)

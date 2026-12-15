@@ -156,7 +156,8 @@ res = r_formal["result"]
 check("contract: gemini.analyze() shape {status, area, model, models, result}",
       set(r_formal) == {"status", "area", "model", "models", "result"} and r_formal["status"] == "in_scope")
 check("contract: the result has exactly the Gemini schema fields",
-      set(res) == {"status", "area", "subject", "demand_matrix", "checks", "classification", "analysis", "articles", "draft_document"})
+      set(res) == {"status", "area", "subject", "demand_matrix", "checks", "classification", "analysis", "articles", "draft_document",
+                  "outcome", "missing"})
 check("contract: 7 checks in the canonical order with valid statuses",
       [c["check"] for c in res["checks"]] == list(lo.CHECKS) and all(c["status"] in lo.CHECK_STATUSES for c in res["checks"]))
 check("contract: gemini._valid_result() would accept it", __import__("gemini")._valid_result(res))
@@ -216,6 +217,55 @@ check("async analyze(): real steps extract running/done -> qualify running/done"
 import app  # noqa: E402
 
 app._init_db()
+# ---------------------------------------------------------------- 5b. the structure follows the real outcome (V2.1)
+CH = lambda *st: [{"check": c, "status": s} for c, s in zip(("competence", "deadlines", "hearing", "act_requisites"), st)]  # noqa: E731
+check("outcome(): a violated check or a formal / ignored demand -> violations",
+      lo.outcome(CH("ok", "violation"), []) == "violations" and lo.outcome(CH("ok", "ok"), [{"verdict": "formal"}]) == "violations"
+      and lo.outcome(CH("ok", "ok"), [{"verdict": "ignored"}]) == "violations")
+check("outcome(): no violation but a key check without data / missing facts -> insufficient; competence alone does not count",
+      lo.outcome(CH("ok", "insufficient_data"), []) == "insufficient" and lo.outcome(CH("ok", "ok"), [], ["дата"]) == "insufficient"
+      and lo.outcome(CH("insufficient_data", "ok", "not_applicable", "ok"), [{"verdict": "answered"}]) == "clean")
+if HAVE_MODEL:
+    clean = r_full["result"]
+    ai_c, txt_c = finalized(r_full)
+    check("clean lawful answer: outcome «clean», every demand answered on the merits, art. 76 term kept",
+          clean["outcome"] == "clean" and all(m["verdict"] == "answered" for m in clean["demand_matrix"])
+          and next(c for c in clean["checks"] if c["check"] == "deadlines")["status"] == "ok",
+          (clean["outcome"], [m["verdict"] for m in clean["demand_matrix"]]))
+    check("clean: no forced complaint — draft_document is empty (not a lone service line), no «violated» norms",
+          clean["draft_document"] == "" and ai_c["draft_document"] == "" and ai_c["articles"] == [], repr(ai_c["draft_document"][:80]))
+    check("clean: the analysis says so honestly (merits, terms, form; a complaint would likely be refused)",
+          "Признаков отписки не выявлено" in clean["analysis"] and "ст. 76" in clean["analysis"]
+          and "приведёт к отказу" in clean["analysis"], clean["analysis"][:300])
+    check("clean: render_text — «ПРАВОВАЯ ОЦЕНКА: ПРИЗНАКОВ ОТПИСКИ НЕ ВЫЯВЛЕНО» + recommendation, no «нарушения», no draft heading",
+          lo.HEADINGS["ru"]["clean"] in txt_c and lo.HEADINGS["ru"]["advice"] in txt_c
+          and lo.HEADINGS["ru"]["violations"] not in txt_c and lo.HEADINGS["ru"]["complaint"] not in txt_c
+          and lo.HEADINGS["ru"]["articles"] not in txt_c and txt_c.startswith(lo.AI_NOTICE["ru"]), txt_c[-700:])
+    ai_v, txt_v = finalized(r_formal)
+    check("violations: full combat analysis — «СУТЬ ВЫЯВЛЕННЫХ НАРУШЕНИЙ», APPK norms with Әділет links, the draft complaint",
+          r_formal["result"]["outcome"] == "violations" and lo.HEADINGS["ru"]["violations"] in txt_v
+          and lo.HEADINGS["ru"]["complaint"] in txt_v and ai_v["articles"] and "adilet.zan.kz" in txt_v
+          and ai_v["draft_document"].startswith(lo.SERVICE_LINE["ru"]))
+    r_nd = appk_local.run(APP.replace("12.11.2026 ", ""), FULL, {"authority": "Акимат района", "target_type": "complaint"}, "ru")
+    ai_n, txt_n = finalized(r_nd)
+    check("insufficient: no dates -> «НЕДОСТАТОЧНО ДАННЫХ / ПРОЦЕССУАЛЬНЫЕ РИСКИ», the missing facts listed, no draft",
+          r_nd["result"]["outcome"] == "insufficient" and lo.HEADINGS["ru"]["insufficient"] in txt_n
+          and lo.HEADINGS["ru"]["need"] in txt_n and any("дата подачи" in m for m in ai_n["missing"])
+          and any("дата ответа" in m for m in ai_n["missing"]) and ai_n["draft_document"] == ""
+          and lo.HEADINGS["ru"]["violations"] not in txt_n, (r_nd["result"]["outcome"], ai_n["missing"]))
+    r_na = appk_local.run("", FULL, META, "ru")      # the original application was not attached
+    check("insufficient: no original application -> «insufficient», asks for its text, no draft",
+          r_na["result"]["outcome"] == "insufficient" and any("первичного обращения" in m for m in r_na["result"]["missing"])
+          and r_na["result"]["draft_document"] == "", (r_na["result"]["outcome"], r_na["result"]["missing"]))
+    r_soon = appk_local.run(APP, "", {**META, "response_date": "", "appeal_date": dt.date.today().isoformat()}, "ru")
+    check("silence before the art. 76 term ends: no complaint on inaction yet — «insufficient», the term is named",
+          r_soon["result"]["outcome"] == "insufficient" and any("ещё не истёк" in m for m in r_soon["result"]["missing"]),
+          (r_soon["result"]["outcome"], r_soon["result"]["missing"]))
+    ai_kz, txt_kz2 = finalized(appk_local.run(APP, FULL, META, "kk"), "kk")
+    check("clean (kk): the Kazakh heading", lo.HEADINGS["kk"]["clean"] in txt_kz2 and ai_kz["draft_document"] == "")
+else:
+    skip("APPK outcome structure on real texts", "no model (the matrix falls back to TF-IDF)")
+
 check("app: AI_ENGINE=local selects engine/appk_local.py", app.analyzer() is appk_local)
 with app.db() as c:
     app.create_account(c, "engine_u", app.bcrypt.hashpw(b"Str0ng-pass", app.bcrypt.gensalt(4)).decode())

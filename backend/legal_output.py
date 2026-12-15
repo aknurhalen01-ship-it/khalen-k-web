@@ -168,6 +168,21 @@ def _criminal(text: str) -> bool:
     return bool(_CRIMINAL_RX.search(text or ""))
 
 
+OUTCOMES = ("violations", "insufficient", "clean")
+_FACT_CHECKS = ("deadlines", "hearing", "act_requisites")   # the checks a verdict about «отписка» rests on
+
+
+def outcome(checks: list[dict], matrix: list[dict], missing: list | None = None) -> str:
+    """The real result of the checks, for ANY engine: «violations» (a violated check, or a demand answered formally /
+    ignored / substituted), else «insufficient» (a risk, or a key check without data, or facts missing), else «clean»."""
+    if any(x.get("status") == "violation" for x in checks) or \
+            any(m.get("verdict") in ("formal", "ignored", "substituted") for m in matrix):
+        return "violations"
+    if missing or any(x.get("check") in _FACT_CHECKS and x.get("status") in ("risk", "insufficient_data") for x in checks):
+        return "insufficient"
+    return "clean"
+
+
 def finalize(obj: dict, lang: str, clean=lambda s: s) -> dict:
     """The model's JSON -> what the client sees and the archive keeps. EVERY string passes the server's
     Zero-PII shredder (`clean`) first; then links are validated, foreign / criminal-code articles dropped, the
@@ -196,11 +211,13 @@ def finalize(obj: dict, lang: str, clean=lambda s: s) -> dict:
         if isinstance(m, dict) and _s(m.get("demand")):
             matrix.append({"demand": c(m.get("demand"), 1000), "response": c(m.get("response"), 1500),
                            "verdict": m.get("verdict") if m.get("verdict") in VERDICTS else "not_applicable"})
-    draft = mark_draft(clean(_s(obj.get("draft_document"), 30000)), lang)
+    raw_draft = clean(_s(obj.get("draft_document"), 30000))
+    draft = mark_draft(raw_draft, lang) if raw_draft.strip() else ""     # no draft = no draft (not a lone service line)
     if _criminal(draft):
         w = checks[CHECKS.index("wording_risk")]
         w["status"] = "risk"
         w["finding"] = (w["finding"] + " " if w["finding"] else "") + WORDING_NOTE.get(lang, WORDING_NOTE["ru"])
+    missing = [c(m, 300) for m in (obj.get("missing") or []) if isinstance(m, str) and m.strip()][:10]
     return {
         "subject": c(obj.get("subject"), 2000),
         "demand_matrix": matrix[:30],
@@ -209,25 +226,52 @@ def finalize(obj: dict, lang: str, clean=lambda s: s) -> dict:
         "analysis": strip_service(c(obj.get("analysis"))),
         "articles": articles[:12],
         "draft_document": draft,
+        "missing": missing,
+        "outcome": obj.get("outcome") if obj.get("outcome") in OUTCOMES else outcome(checks, matrix, missing),
     }
 
+
+NO_DRAFT = {   # the honest recommendation instead of a forced complaint
+    "ru": {"clean": "Формальных оснований для отмены ответа по АППК РК нет: орган ответил по существу, сроки и форма соблюдены. "
+                    "Жалоба в текущем виде с высокой вероятностью приведёт к отказу, поэтому проект жалобы не составлялся. "
+                    "Если вы не согласны с самим решением по существу, это спор о его законности: опишите, с чем именно не согласны.",
+           "insufficient": "Проект жалобы не составлялся: без недостающих фактов вывод о нарушении был бы догадкой. Добавьте их и "
+                           "повторите анализ."},
+    "kk": {"clean": "ҚР ӘРПК бойынша жауапты жоюға формальды негіз жоқ: орган мәні бойынша жауап берді, мерзімдер мен нысан "
+                    "сақталған. Қазіргі түрдегі шағым бас тартуға әкелуі ықтимал, сондықтан шағым жобасы жасалмады.",
+           "insufficient": "Шағым жобасы жасалмады: жетіспейтін деректерсіз бұзушылық туралы қорытынды болжам болар еді. "
+                           "Оларды қосып, талдауды қайталаңыз."},
+    "en": {"clean": "There are no formal grounds under the APPC to set the response aside: the body answered on the merits, "
+                    "time limits and form were met. A complaint as it stands would very likely be refused, so no draft was made.",
+           "insufficient": "No draft complaint was made: without the missing facts a finding of a violation would be a guess. "
+                           "Add them and run the analysis again."},
+}
 
 HEADINGS = {
     "ru": {"subject": "ПРЕДМЕТ СПОРА", "run": "ПРОГОН И ПРОВЕРКИ ИИ", "matrix": "ТРЕБОВАНИЯ И ОТВЕТ",
            "cls": "КЛАССИФИКАЦИЯ (АППК РК / ИПС «Әділет»)", "category": "Категория", "branch": "Отрасль права",
            "section": "Раздел", "analysis": "ПРАВОВОЙ РАЗБОР", "articles": "НАРУШЕННЫЕ НОРМЫ",
            "complaint": "ПРОЕКТ ЖАЛОБЫ (eOtinish)", "smas": "ПРОЕКТ АДМИНИСТРАТИВНОГО ИСКА (СМАС)",
-           "application": "ПРОЕКТ ОБРАЩЕНИЯ В ГОСОРГАН (eOtinish)", "answer": "ответ"},
+           "application": "ПРОЕКТ ОБРАЩЕНИЯ В ГОСОРГАН (eOtinish)", "answer": "ответ",
+           "violations": "СУТЬ ВЫЯВЛЕННЫХ НАРУШЕНИЙ", "clean": "ПРАВОВАЯ ОЦЕНКА: ПРИЗНАКОВ ОТПИСКИ НЕ ВЫЯВЛЕНО",
+           "insufficient": "НЕДОСТАТОЧНО ДАННЫХ / ПРОЦЕССУАЛЬНЫЕ РИСКИ", "norms": "ПРИМЕНИМЫЕ НОРМЫ",
+           "advice": "РЕКОМЕНДАЦИЯ", "need": "Для точного вывода укажите"},
     "kk": {"subject": "ДАУДЫҢ МӘНІ", "run": "ЖИ ТЕКСЕРУЛЕРІ", "matrix": "ТАЛАПТАР ЖӘНЕ ЖАУАП",
            "cls": "ЖІКТЕУ (ӘРПК / «Әділет» НҚА АЖ)", "category": "Санат", "branch": "Құқық саласы",
            "section": "Бөлім", "analysis": "ҚҰҚЫҚТЫҚ ТАЛДАУ", "articles": "БҰЗЫЛҒАН НОРМАЛАР",
            "complaint": "ШАҒЫМ ЖОБАСЫ (eOtinish)", "smas": "ӘКІМШІЛІК ТАЛАП АРЫЗ ЖОБАСЫ (МАӘС)",
-           "application": "МЕМЛЕКЕТТІК ОРГАНҒА ӨТІНІШ ЖОБАСЫ (eOtinish)", "answer": "жауап"},
+           "application": "МЕМЛЕКЕТТІК ОРГАНҒА ӨТІНІШ ЖОБАСЫ (eOtinish)", "answer": "жауап",
+           "violations": "АНЫҚТАЛҒАН БҰЗУШЫЛЫҚТАРДЫҢ МӘНІ", "clean": "ҚҰҚЫҚТЫҚ БАҒА: ФОРМАЛЬДЫ ЖАУАП БЕЛГІЛЕРІ АНЫҚТАЛМАДЫ",
+           "insufficient": "ДЕРЕКТЕР ЖЕТКІЛІКСІЗ / РӘСІМДІК ТӘУЕКЕЛДЕР", "norms": "ҚОЛДАНЫЛАТЫН НОРМАЛАР",
+           "advice": "ҰСЫНЫМ", "need": "Нақты қорытынды үшін көрсетіңіз"},
     "en": {"subject": "SUBJECT OF THE DISPUTE", "run": "AI RUN AND CHECKS", "matrix": "DEMANDS AND THE RESPONSE",
            "cls": "CLASSIFICATION (APPC RK / Adilet)", "category": "Category", "branch": "Branch of law",
            "section": "Section", "analysis": "LEGAL ANALYSIS", "articles": "VIOLATED PROVISIONS",
            "complaint": "DRAFT COMPLAINT (eOtinish)", "smas": "DRAFT ADMINISTRATIVE CLAIM (SIAC)",
-           "application": "DRAFT APPLICATION TO A STATE BODY (eOtinish)", "answer": "response"},
+           "application": "DRAFT APPLICATION TO A STATE BODY (eOtinish)", "answer": "response",
+           "violations": "THE VIOLATIONS FOUND", "clean": "LEGAL ASSESSMENT: NO SIGNS OF A BRUSH-OFF",
+           "insufficient": "INSUFFICIENT DATA / PROCEDURAL RISKS", "norms": "APPLICABLE PROVISIONS",
+           "advice": "RECOMMENDATION", "need": "For a precise conclusion, provide"},
 }
 CHECK_LABELS = {
     "ru": {"competence": "Компетенция органа и полномочия подписанта", "deadlines": "Сроки и процедура (ст. 76 АППК РК)",
@@ -267,6 +311,7 @@ def render_text(final: dict, lang: str, target: str) -> str:
     cl, sl, vl = (CHECK_LABELS.get(lang, CHECK_LABELS["ru"]), STATUS_LABELS.get(lang, STATUS_LABELS["ru"]),
                   VERDICT_LABELS.get(lang, VERDICT_LABELS["ru"]))
     c = final["classification"]
+    oc = final.get("outcome") if final.get("outcome") in OUTCOMES else outcome(final["checks"], final["demand_matrix"])
     lines = [AI_NOTICE.get(lang, AI_NOTICE["ru"]), "", h["subject"], final["subject"] or "—", "", h["run"]]
     for x in final["checks"]:
         lines.append(f"• {cl[x['check']]}: {sl[x['status']]}" + (f" — {x['finding']}" if x["finding"] else ""))
@@ -275,8 +320,15 @@ def render_text(final: dict, lang: str, target: str) -> str:
         for i, m in enumerate(final["demand_matrix"], 1):
             lines.append(f"{i}. {m['demand']} — {vl[m['verdict']]}" + (f" ({h['answer']}: {m['response']})" if m["response"] else ""))
     lines += ["", h["cls"], f"{h['category']}: {c['category'] or '—'}", f"{h['branch']}: {c['branch'] or '—'}",
-              f"{h['section']}: {c['adilet_section'] or '—'}", "", h["analysis"], final["analysis"], "", h["articles"]]
+              f"{h['section']}: {c['adilet_section'] or '—'}", "", h.get(oc, h["analysis"]), final["analysis"]]
+    if final.get("missing"):
+        lines += ["", h["need"] + ":"] + [f"— {m}" for m in final["missing"]]
+    if final["articles"]:
+        lines += ["", h["articles"] if oc == "violations" else h["norms"]]
     for i, a in enumerate(final["articles"], 1):
         lines += [f"{i}. {a['article']} — {a['act_name']}", f"   {a['violation_reason']}", f"   {a['adilet_url']}"]
-    lines += ["", h.get(target, h["complaint"]), final["draft_document"]]
+    if final["draft_document"]:
+        lines += ["", h.get(target, h["complaint"]), final["draft_document"]]
+    else:
+        lines += ["", h["advice"], NO_DRAFT.get(lang, NO_DRAFT["ru"])["clean" if oc == "clean" else "insufficient"]]
     return sources("\n".join(lines), lang)

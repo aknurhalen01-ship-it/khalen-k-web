@@ -35,7 +35,7 @@ import httpx
 
 from engine.text import lemmas, scrub
 
-ENGINES = [e.strip() for e in os.environ.get("WEB_ENGINES", "brave,rss,ddg,startpage").split(",") if e.strip()]
+ENGINES = [e.strip() for e in os.environ.get("WEB_ENGINES", "brave,rss,wiki,ddg,startpage").split(",") if e.strip()]
 BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
 BRAVE_KEY = os.environ.get("BRAVE_SEARCH_KEY", "").strip()       # never logged; empty = the API step is skipped
 # open RSS feeds (no keys, no captchas): «name=url» pairs, comma-separated, override with RSS_FEEDS in .env
@@ -393,11 +393,16 @@ async def _feed(client, site: str, url: str) -> list[dict]:
     return await _single_flight(key, run)
 
 
+_GENERAL_NEWS = re.compile(r"(?<!\w)(что нового|что слышно|что пишут|новост\w*|последние (события|известия)|жаңалық\w*)", re.I)
+_GENERIC_NEWS = {"новый", "новость", "казахстан", "сегодня", "последний", "событие", "слышно", "писать", "известие", "мир",
+                 "страна", "свежий", "жаңалық", "қазақстан", "бүгін"}
+
+
 def rss_match(q: str, items: list[dict], k: int) -> list[dict]:
     """Items that share the query's content lemmas: ≥ 2 of them, or all of them for a 1–2 word query."""
-    ql = {x for x in lemmas(q) if len(x) > 2}
+    ql = {x for x in lemmas(q) if len(x) > 2} - _GENERIC_NEWS
     if not ql:
-        return []
+        return items[:k] if _GENERAL_NEWS.search(q or "") else []      # «что нового?» -> the latest items of every feed
     need = min(2, len(ql))
     scored = []
     for n, it in enumerate(items):
@@ -413,7 +418,23 @@ async def _rss(client, q: str, k: int):
     items = [it for lst in lists if isinstance(lst, list) for it in lst]
     if not items:
         return "nofeeds", []
-    return 200, await asyncio.to_thread(rss_match, q, items, k)
+    # interleave the feeds (newest first in each) so a general digest is not one outlet only
+    by_site = [lst for lst in lists if isinstance(lst, list) and lst]
+    mixed = [lst[i] for i in range(max(map(len, by_site))) for lst in by_site if i < len(lst)]
+    return 200, await asyncio.to_thread(rss_match, q, mixed, k)
+
+
+async def _wiki(client, q: str, lang: str, k: int):
+    """The official MediaWiki search API (no key, no captcha): title + snippet + article link."""
+    from urllib.parse import quote, urlencode
+    host = ("kk" if lang in ("kz", "kk") else "ru") + ".wikipedia.org"
+    url = f"https://{host}/w/api.php?" + urlencode({"action": "query", "list": "search", "srsearch": q, "srlimit": min(k, 5),
+                                                    "srprop": "snippet", "format": "json", "formatversion": "2"})
+    status, data = await _get_json(client, url, {"Accept": "application/json"})
+    if status != 200 or not isinstance(data, dict):
+        return status, []
+    return 200, [{"title": r.get("title", ""), "url": f"https://{host}/wiki/{quote(r.get('title', '').replace(' ', '_'))}",
+                  "snippet": _strip_tags(r.get("snippet", ""))} for r in (data.get("query") or {}).get("search") or []]
 
 
 async def _search_engines(q: str, lang: str, k: int) -> dict:
@@ -422,9 +443,10 @@ async def _search_engines(q: str, lang: str, k: int) -> dict:
         for name in ENGINES:
             if _rest_until.get(name, 0) > time.monotonic():
                 continue
-            if name in ("brave", "rss"):
+            if name in ("brave", "rss", "wiki"):
                 try:
-                    status, results = await (_brave(client, q, lang, k) if name == "brave" else _rss(client, q, k))
+                    status, results = await (_brave(client, q, lang, k) if name == "brave" else
+                                             _rss(client, q, k) if name == "rss" else _wiki(client, q, lang, k))
                 except (httpx.HTTPError, OSError) as e:
                     tried.append(f"{name}:{type(e).__name__}")
                     continue

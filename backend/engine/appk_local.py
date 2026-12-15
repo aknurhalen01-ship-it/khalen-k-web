@@ -18,6 +18,7 @@ import asyncio
 import datetime as dt
 import re
 
+import legal_output as lo
 import pilot_appk as ap
 from engine import embedder
 from engine.text import lemmas
@@ -249,23 +250,65 @@ def _first_application(x: dict, meta: dict, lang: str) -> str:
     return "\n".join(lines)
 
 
-def _analysis(an: dict, x: dict, matrix: list[dict], lang: str) -> str:
+def _missing(x: dict, meta: dict, lang: str) -> list[str]:
+    """The facts a precise conclusion needs and the user did not give."""
+    f, out = x["facts"], []
+    if not f.get("application"):
+        out.append(L(lang, "текст первичного обращения (что именно вы просили) — без него нельзя сравнить требования с ответом",
+                     "бастапқы жолданымның мәтіні (нақты не сұрадыңыз) — онсыз талаптарды жауаппен салыстыру мүмкін емес"))
+    elif not x["demands"]:
+        out.append(L(lang, "чёткие требования в обращении («прошу …») — в тексте не найдено ни одного требования",
+                     "жолданымдағы нақты талаптар («сұраймын …») — мәтінде бірде-бір талап табылмады"))
+    if not f.get("date_app"):
+        out.append(L(lang, "дата подачи (регистрации) обращения — от неё считается срок 15 рабочих дней (ст. 76 АППК РК)",
+                     "жолданымның берілген (тіркелген) күні — 15 жұмыс күні мерзімі осыдан есептеледі (ӘРПК 76-бап)"))
+    if f.get("answer") and not f.get("date_answer"):
+        out.append(L(lang, "дата ответа органа (по штампу, исходящему номеру или уведомлению eOtinish)",
+                     "органның жауап берген күні (мөртабан, шығыс нөмірі не eOtinish хабарламасы бойынша)"))
+    return out
+
+
+def _analysis(an: dict, x: dict, matrix: list[dict], lang: str, oc: str = "violations", checks=()) -> str:
+    """The legal analysis shaped by the real outcome: the violations found / an honest «no brush-off» assessment /
+    what is missing and which procedural risks remain."""
     parts = []
-    if an["found"]:
+    n = {s: sum(1 for m in matrix if m["status"] == s) for s in ("ok", "partial", "ignored")}
+    if oc == "clean":
+        dl = next((c["finding"] for c in checks if c["check"] == "deadlines"), "")
+        parts.append(L(lang, "Признаков отписки не выявлено.", "Формальды жауап белгілері анықталмады."))
+        if matrix:
+            parts.append(L(lang, f"Орган ответил по существу всех заявленных требований ({n['ok']} из {len(matrix)}): каждому "
+                                 "требованию соответствует содержательный абзац ответа.",
+                           f"Орган барлық талаптарға мәні бойынша жауап берді ({len(matrix)} ішінен {n['ok']})."))
+        parts.append(L(lang, f"Сроки соблюдены: {dl}" if dl else "Сроки соблюдены (ст. 76 АППК РК).",
+                       f"Мерзімдер сақталған: {dl}" if dl else "Мерзімдер сақталған (ӘРПК 76-бап)."))
+        parts.append(L(lang, "Формальные требования к ответу (форма, мотивировка, ст. 79–80 АППК РК) нарушенными не выглядят.",
+                       "Жауапқа қойылатын формальды талаптар (нысан, уәж, ӘРПК 79–80-баптар) бұзылмаған."))
+        parts.append(L(lang, "Вывод: формальных оснований для отмены ответа по АППК РК нет; жалоба в текущем виде с высокой "
+                             "вероятностью приведёт к отказу. Если вы не согласны с самим решением, это спор о его законности "
+                             "по существу — опишите, с чем именно не согласны.",
+                       "Қорытынды: ӘРПК бойынша жауапты жоюға формальды негіз жоқ; қазіргі түрдегі шағым бас тартуға "
+                       "әкелуі ықтимал. Шешімнің мәнімен келіспесеңіз — нақты немен келіспейтініңізді сипаттаңыз."))
+    elif oc == "insufficient":
+        parts.append(L(lang, "Явных нарушений по имеющимся данным не найдено, но точный вывод сделать нельзя.",
+                       "Бар деректер бойынша айқын бұзушылық табылмады, бірақ нақты қорытынды жасау мүмкін емес."))
+        for c in checks:
+            if c["check"] in ("deadlines", "hearing", "act_requisites") and c["status"] in ("risk", "insufficient_data"):
+                parts.append(f"— {c['finding']}")
+    else:
         parts.append(L(lang, f"Выявлено процедурных нарушений и рисков: {len(an['found'])}.",
-                       f"Анықталған рәсімдік бұзушылықтар мен тәуекелдер: {len(an['found'])}."))
+                       f"Анықталған рәсімдік бұзушылықтар мен тәуекелдер: {len(an['found'])}.") if an["found"] else
+                     L(lang, "Ответ формально не закрывает заявленные требования.", "Жауап талаптарды формальды түрде жаппайды."))
         for code in an["found"]:
             parts.append(f"— {L(lang, ap.V[code][0], ap.V[code][1])}: {an['notes'][code]}")
-    else:
-        parts.append(L(lang, "Автоматические проверки АППК явных нарушений не нашли.", "ӘРПК автоматты тексерулері айқын бұзушылық таппады."))
-    if matrix:
-        n = {s: sum(1 for m in matrix if m["status"] == s) for s in ("ok", "partial", "ignored")}
+    if matrix and oc != "clean":
         parts.append(L(lang, f"Требования обращения: {len(matrix)}; отвечено по существу — {n['ok']}, формально/неполно — "
                              f"{n['partial']}, без ответа — {n['ignored']} (смысловое сравнение текста требования и абзацев ответа).",
                        f"Жолданым талаптары: {len(matrix)}; мәні бойынша жауап — {n['ok']}, формальды/толық емес — {n['partial']}, "
                        f"жауапсыз — {n['ignored']} (талап пен жауап абзацтарының мағыналық салыстыруы)."))
-    for d in an["deadlines"]:
-        parts.append(f"{d['label']}" + (f": {d['date']}" if d.get("date") else "") + (f" ({d['note']})" if d.get("note") else ""))
+    if oc == "violations":
+        for d in an["deadlines"]:
+            parts.append(f"{d['label']}" + (f": {d['date']}" if d.get("date") else "") + (f" ({d['note']})" if d.get("note") else ""))
     parts.append(L(lang, "Разбор выполнен локальным движком Khalen AI на сервере (правила АППК РК + модель смыслового сравнения "
                          "rubert-tiny2), без облачных сервисов. Это справка, не юридическая консультация.",
                    "Талдауды Khalen AI жергілікті қозғалтқышы серверде жасады (ҚР ӘРПК ережелері + rubert-tiny2 мағыналық "
@@ -279,14 +322,23 @@ def qualify(x: dict, meta: dict, lang: str) -> dict:
     matrix = demand_matrix(app, ans, x["demands"], x["paragraphs"]) if (app and ans) else []
     an = ap.analyze(facts, _l(lang), checks=matrix, signals=x["signals"] if ans else None)
     silence = "silence" in an["found"]          # no answer and the art. 76 term is over: a complaint on inaction
-    if target == "application" or (not ans and not silence):
-        draft = _first_application(x, meta, lang)
-    else:
-        draft = _TEMPLATE_NOTE.sub("", ap.build_draft(facts, an, _l(lang))["text"]).rstrip()
     if matrix:
         dm = [{"demand": m["req"], "response": m["match"], "verdict": _VERDICT[m["status"]]} for m in matrix]
     else:
         dm = [{"demand": d, "response": "", "verdict": "not_applicable"} for d in x["demands"]]
+    checks = _checks(an, x, target, lang)
+    missing = _missing(x, meta, lang)
+    if not ans and not silence and an.get("deadline"):
+        d = ap.fmt(an["deadline"])
+        missing.append(L(lang, f"ответ органа: срок по ст. 76 АППК РК ещё не истёк (до {d}) — жалоба на бездействие возможна после",
+                         f"органның жауабы: ӘРПК 76-бабы бойынша мерзім әлі өтпеген ({d} дейін) — әрекетсіздікке шағым одан кейін"))
+    oc = lo.outcome(checks, dm, missing)
+    if target == "application" or (not ans and not silence):
+        draft = _first_application(x, meta, lang)     # the user is asking to write to the body: always a draft
+    elif oc == "violations":
+        draft = _TEMPLATE_NOTE.sub("", ap.build_draft(facts, an, _l(lang))["text"]).rstrip()
+    else:
+        draft = ""                                     # no forced complaint without a violation (render_text explains)
     first = (x["demands"] or ap.split_sentences(ans or app) or [""])[0][:300]
     authority = meta.get("authority") or ""
     subject = (f"{authority}: " if authority else "") + first
@@ -294,13 +346,13 @@ def qualify(x: dict, meta: dict, lang: str) -> dict:
     category = (L(lang, "Бездействие (нет ответа)", "Әрекетсіздік (жауап жоқ)") if facts.get("no_answer")
                 else L(lang, "Отказ / обременяющий ответ", "Бас тарту / ауыртпалық жауап") if sig.get("refusal")
                 else L(lang, "Ответ на обращение", "Жолданымға жауап"))
-    return {"status": "in_scope", "area": "none", "subject": subject, "demand_matrix": dm,
-            "checks": _checks(an, x, target, lang),
+    return {"status": "in_scope", "area": "none", "subject": subject, "demand_matrix": dm, "checks": checks,
             "classification": {"category": category, "branch": L(lang, "Административное право", "Әкімшілік құқық"),
                                "adilet_section": L(lang, "АППК РК № 350-VI: административная процедура; досудебное "
                                                          "обжалование (ст. 91–100)",
                                                    "ҚР ӘРПК № 350-VI: әкімшілік рәсім; сотқа дейінгі шағымдану (91–100-баптар)")},
-            "analysis": _analysis(an, x, matrix, lang), "articles": _articles(an, lang), "draft_document": draft}
+            "analysis": _analysis(an, x, matrix, lang, oc, checks), "articles": _articles(an, lang) if oc == "violations" else [],
+            "draft_document": draft, "outcome": oc, "missing": missing}
 
 
 # ---------------------------------------------------------------- the gemini.analyze()-compatible entry point

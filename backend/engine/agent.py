@@ -115,6 +115,8 @@ async def web_answer(query: str, lang: str, mode: str) -> dict:
     if mode == "web" and kind in ("essay", "manifesto"):
         kind = "reference"
     syn = await asyncio.to_thread(synthesizer.synthesize, query, docs, lang, kind)
+    if not syn["body"] and res["docs"] and _snippet_docs(res["results"]):     # pages unusable -> the engine's own snippets
+        syn = await asyncio.to_thread(synthesizer.synthesize, query, _snippet_docs(res["results"]), lang, kind)
     return {"ok": bool(syn["body"]), "kind": syn["kind"], "text": syn["text"], "sources": syn["sources"],
             "engine": res.get("engine"), "cached": res.get("cached"), "ms": int((time.perf_counter() - t0) * 1000)}
 
@@ -151,6 +153,53 @@ def _web_turn(st: dict, t: str, lang: str, mode: str) -> dict:
     return pe._say(st, ans["text"], ans["sources"], [other])
 
 
+def _brain_turn(st: dict, t: str, lang: str, parse: dict) -> dict:
+    from engine import brain
+    st["history"].append({"r": "u", "t": t, "ts": int(time.time())})
+    memory_graph.update(st, t, None, kind=parse["profile"])
+    if parse["profile"] == "chat":
+        ans = brain.dialogue(st, t, lang)
+        return pe._say(st, ans["reply"], None, ans["options"])
+    ans = _run(brain.think, st, t, lang, parse)
+    other = pe.L(lang, "Вопрос по закону", "Заң бойынша сұрақ")
+    print("brain:", parse["profile"], "ok" if ans.get("ok") else "empty", ans.get("ms"), "ms", flush=True)
+    if not ans.get("ok"):
+        return pe._say(st, pe.L(lang, "По открытым источникам (Википедия, Викисловарь, новостные ленты) не нашлось надёжного ответа — "
+                                      "а выдумывать я не буду. Попробуйте переформулировать: назовите предмет точнее или одним-двумя "
+                                      "ключевыми словами.",
+                                "Ашық дереккөздерден (Уикипедия, Уикисөздік, жаңалық арналары) сенімді жауап табылмады — ал ойдан "
+                                "шығармаймын. Басқаша сұрап көріңіз: тақырыпты нақтырақ не бір-екі кілт сөзбен атаңыз."),
+                        None, [other])
+    if ans.get("kind") in ("essay", "manifesto"):
+        intro = pe.L(lang, "Готов каркас по открытым источникам — каждая мысль со ссылкой [n] на источник ниже. Это опора для вашего "
+                           "текста: проверьте цитаты и допишите своими словами.",
+                     "Ашық дереккөздер бойынша қаңқа дайын — әр ой төмендегі дереккөзге [n] сілтемемен. Бұл сіздің мәтініңізге "
+                     "тірек: дәйексөздерді тексеріп, өз сөзіңізбен толықтырыңыз.")
+        draft = {"kind": ans["kind"], "text": ans["reply"], "articles": []}
+        return pe._say(st, intro, ans["cards"], [pe.L(lang, "Другая тема", "Басқа тақырып"), other], draft)
+    opts = list(dict.fromkeys(ans.get("options") or []))
+    if other not in opts and parse["profile"] != "self":
+        opts.append(other)
+    return pe._say(st, ans["reply"], ans["cards"], opts[:5])
+
+
+def _norm_miss(res: dict) -> bool:
+    return not (res.get("cards") or [])
+
+
+def _attach_definition(st: dict, t: str, lang: str, res: dict, parse: dict) -> dict:
+    """A legal-sounding «что такое …» the codes could not answer: an encyclopedic definition with its source card."""
+    from engine import brain
+    ans = _run(brain.think, st, t, lang, {**parse, "profile": "wiki"})
+    if not ans.get("ok") or not st["history"] or st["history"][-1].get("r") != "a":
+        return res
+    msg = st["history"][-1]
+    msg["t"] = res["reply"] = ans["reply"]
+    msg["c"] = res["cards"] = ans["cards"]
+    msg["o"] = res["options"] = ans.get("options") or res.get("options")
+    return res
+
+
 def _attach_practice(st: dict, t: str, lang: str, res: dict) -> dict:
     """A legal answer + fresh practice / changes from open sources as source cards (the legal reply itself unchanged)."""
     ans = _run(web_answer, t + pe.L(lang, " Казахстан", " Қазақстан"), lang, "web")
@@ -173,8 +222,14 @@ def step(st: dict, text: str, lang: str | None = None) -> dict:
         st["lang"] = lang
     t = (text or "").strip()
     fresh = st.get("v", 1) >= 4 and "episodes" in st          # old sessions migrate inside pilot_engine first
-    d = route(st, t) if (t and fresh) else {"mode": "legal", "practice": False}
-    if d["mode"] == "legal":
+    if not (t and fresh):
+        return pe.step(st, t, lang)
+    from engine import brain                                   # V2.1: one pipeline (dialogue / knowledge / news / legal)
+    parse = brain.understand(st, t)
+    st["profile"] = parse["profile"]
+    if parse["profile"] == "legal":
         res = pe.step(st, t, lang)
-        return _attach_practice(st, t, st["lang"], res) if d["practice"] and t else res
-    return _web_turn(st, t, st["lang"], d["mode"])
+        if parse.get("practice"):
+            return _attach_practice(st, t, st["lang"], res)
+        return _attach_definition(st, t, st["lang"], res, parse) if parse.get("define") and _norm_miss(res) else res
+    return _brain_turn(st, t, st["lang"], parse)

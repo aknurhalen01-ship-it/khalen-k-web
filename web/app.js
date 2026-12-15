@@ -2193,6 +2193,9 @@ function aiRunCard(srv, ai) {
 function renderAiResult(srv, d) {
   const ai = srv.ai, c = ai.classification || {};
   const draftFile = t(draftFileKey(d.target));
+  // the shape follows the real outcome of the checks (violations / clean / insufficient); no forced draft
+  const outcome = ['violations', 'clean', 'insufficient'].includes(ai.outcome) ? ai.outcome : null;
+  const missing = Array.isArray(ai.missing) ? ai.missing : [];
   return [
     aiRunCard(srv, ai),
     h('article', { class: 'card ai-card' },
@@ -2203,10 +2206,12 @@ function renderAiResult(srv, d) {
         h('dt', null, t('ai.category')), h('dd', null, c.category || '—'),
         h('dt', null, t('ai.branch')), h('dd', null, c.branch || '—'),
         h('dt', null, t('ai.section')), h('dd', null, c.adilet_section || '—')),
-      h('h3', null, t('ai.analysisTitle')),
+      h('h3', null, t(outcome ? 'ai.analysisTitle.' + outcome : 'ai.analysisTitle')),
       h('div', { class: 'ai-text' }, ai.analysis),
-      h('h3', null, t('ai.articlesTitle')),
-      h('ul', { class: 'art-list' }, (ai.articles || []).map((a) => h('li', { class: 'art-card' },
+      missing.length > 0 && h('h3', null, t('ai.needTitle')),
+      missing.length > 0 && h('ul', { class: 'need-list' }, missing.map((m) => h('li', null, m))),
+      (ai.articles || []).length > 0 && h('h3', null, t(outcome && outcome !== 'violations' ? 'ai.normsTitle' : 'ai.articlesTitle')),
+      (ai.articles || []).length > 0 && h('ul', { class: 'art-list' }, (ai.articles || []).map((a) => h('li', { class: 'art-card' },
         h('b', null, a.article),
         h('span', { class: 'muted small' }, a.act_name),
         h('p', null, a.violation_reason),
@@ -2215,7 +2220,7 @@ function renderAiResult(srv, d) {
         copyBtnPrimary(withAiMark(srv.output), t('ai.copyAll')),
         h('button', { class: 'btn', type: 'button', onclick: () => downloadText(withAiMark(srv.output), t('file.ai')) }, t('ai.downloadAll'))),
       h('p', { class: 'muted small' }, t('ai.model', { model: (srv.models && srv.models.length ? srv.models.join(' → ') : srv.model) || 'Gemini' }))),
-    h('article', { class: 'card' },
+    ai.draft_document ? h('article', { class: 'card' },
       h('h2', null, t(draftTitleKey(d.target))),
       h('p', { class: 'muted small' }, t('res.fillNote')),
       h('pre', { class: 'draft', id: 'draft' }, ai.draft_document),
@@ -2223,7 +2228,11 @@ function renderAiResult(srv, d) {
       h('div', { class: 'btn-row' },
         copyBtnPrimary(ai.draft_document),
         h('button', { class: 'btn', type: 'button', onclick: () => downloadText(ai.draft_document, draftFile) }, t('btn.download')),
-        h('button', { class: 'btn ghost', type: 'button', onclick: resetLawyer }, t('btn.newAnalysis')))),
+        h('button', { class: 'btn ghost', type: 'button', onclick: resetLawyer }, t('btn.newAnalysis'))))
+      : h('article', { class: 'card advice-card' },
+        h('h2', null, t('ai.adviceTitle')),
+        h('p', null, t(outcome === 'clean' ? 'ai.noDraft.clean' : 'ai.noDraft.insufficient')),
+        h('div', { class: 'btn-row' }, h('button', { class: 'btn ghost', type: 'button', onclick: resetLawyer }, t('btn.newAnalysis')))),
   ];
 }
 

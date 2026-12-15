@@ -1,0 +1,204 @@
+"""Open knowledge without keys or captchas: the official MediaWiki APIs (Wikipedia, Wiktionary; RU + KK) and the local
+«Золотая библиотека» (data/golden_library.db, SQLite FTS5 + bm25, read-only, mmap — on disk, not in RAM).
+
+* MediaWiki: action=query (list=search / prop=extracts&explaintext=1), one honest User-Agent with the site URL (the
+  Wikimedia User-Agent policy), results cached in search_cache.db (zstd, TTL 7 days) through web_search's cache and
+  Single-Flight; the query is PII-scrubbed (web_search.clean_query) and stripped of question words before it goes out.
+* Wikipedia text is CC BY-SA: every answer built from it carries the article link and the licence in its source card.
+* Wiktionary: the meanings («Значение»), synonyms, antonyms and etymology of one word, parsed from the plain extract.
+* golden_library.db: built by backend/build_library.py — the author's public posts and manifestos (arnur_posts), the
+  platform's own documentation, a base dictionary and encyclopedic intros fetched from the same APIs at build time."""
+import asyncio
+import os
+import re
+import sqlite3
+from urllib.parse import quote, urlencode
+
+from engine import web_search as ws
+from engine.text import norm_text, stem
+
+TTL = 7 * 86400
+LIB_DB = os.environ.get("GOLDEN_LIBRARY_DB") or os.path.join(
+    os.path.dirname(os.environ.get("KHALEN_DB", "/opt/khalen-k/data/khalen.db")), "golden_library.db")
+WIKI_LICENSE = "CC BY-SA 4.0"
+_Q_WORDS = re.compile(r"(?<!\w)(что|кто|как|какой|какая|какое|какие|где|когда|почему|зачем|сколько|ли|такое|такой|такая|"
+                      r"это|значит|означает|значение|смысл|слова?|термина?|понятия?|устроен\w*|работает|расскажи\w*|объясни\w*|"
+                      r"подскажи\w*|пожалуйста|мне|про|о|об|в|на|и|а|не|деген|не|қалай|кім|бұл|сөзі|сөздің|мағынасы)(?!\w)", re.I)
+
+
+def _wl(lang: str) -> str:
+    return "kk" if lang in ("kz", "kk") else "ru"
+
+
+def topic_words(query: str) -> str:
+    """«Как устроен электромотор?» -> «электромотор»: the content words only (what the encyclopedia should look up)."""
+    q = ws.clean_query(query)
+    q = re.sub(r"[«»\"'?!.,:;()]", " ", q)
+    q = _Q_WORDS.sub(" ", q)
+    return " ".join(q.split())[:120]
+
+
+async def _api(host: str, params: dict):
+    params = {**params, "format": "json", "formatversion": "2", "utf8": "1"}
+    url = f"https://{host}/w/api.php?" + urlencode(params)
+    key = ws._key("mw", url)
+    hit = await asyncio.to_thread(ws.cache_get, key)
+    if hit is not None:
+        return hit
+
+    async def run():
+        async with ws._client() as client:
+            if not await ws._safe_url(url):
+                return None
+            status, data = await ws._get_json(client, url, {"Accept": "application/json"}, cap=1024 * 1024)
+        if status != 200 or not isinstance(data, dict):
+            print("knowledge: mediawiki", host, status, flush=True)
+            return None
+        await asyncio.to_thread(ws.cache_put, key, "mw", data, TTL)
+        return data
+
+    return await ws._single_flight(key, run)
+
+
+def _sections(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Plain extract -> (intro, [(heading, body)]) without reference / see-also sections."""
+    parts = re.split(r"\n(={2,4})\s*(.+?)\s*\1\n", "\n" + (text or ""))
+    intro = parts[0].strip()
+    out = []
+    for i in range(1, len(parts) - 2, 3):
+        head, body = parts[i + 1].strip(), parts[i + 2].strip()
+        if re.match(r"(Примечания|Литература|Ссылки|См\. также|Источники|Сноскалар|Сілтемелер|Дереккөздер)", head):
+            continue
+        if body:
+            out.append((head, body))
+    return intro, out
+
+
+async def wikipedia(query: str, lang: str = "ru", n: int = 2) -> list[dict]:
+    """[{title, url, site, text, sections, license}] — the best n articles (title overlap with the topic first)."""
+    wl = _wl(lang)
+    topic = topic_words(query)
+    if len(topic) < 2:
+        return []
+    host = f"{wl}.wikipedia.org"
+    data = await _api(host, {"action": "query", "list": "search", "srsearch": topic, "srlimit": 5, "srprop": "snippet"})
+    found = ((data or {}).get("query") or {}).get("search") or []
+    tstems = {stem(w) for w in norm_text(topic).split()}
+
+    def score(i_r):
+        i, r = i_r
+        title = {stem(w) for w in norm_text(r.get("title", "")).split()}
+        return (-len(tstems & title), i)
+
+    best = [r for _, r in sorted(enumerate(found), key=score)][:n]
+    out = []
+    for r in best:
+        title = r.get("title", "")
+        ex = await _api(host, {"action": "query", "prop": "extracts", "explaintext": 1, "exsectionformat": "wiki",
+                               "redirects": 1, "titles": title})
+        pages = ((ex or {}).get("query") or {}).get("pages") or []
+        text = (pages[0].get("extract") if pages else "") or ""
+        if len(text) < 80:
+            continue
+        intro, secs = _sections(text[:60000])
+        body = intro + "\n" + "\n".join(f"{h}\n{b}" for h, b in secs[:6])
+        out.append({"title": title, "url": f"https://{host}/wiki/{quote(title.replace(' ', '_'))}", "site": host,
+                    "text": body[:20000], "intro": intro[:4000], "sections": [h for h, _ in secs[:8]],
+                    "parts": [[h, b[:6000]] for h, b in secs[:12]],
+                    "license": WIKI_LICENSE})
+    return out
+
+
+_WORD_RX = re.compile(r"(?:слов[оа]|термин[а]?|понятие|понятия|сөз[і]?)\s*[«\"]?([A-Za-zА-Яа-яЁёӘәІіҢңҒғҮүҰұҚқӨөҺһ-]{2,40})", re.I)
+_MEAN_RX = re.compile(r"(?:что (?:значит|означает)|значение|толкование|смысл|синоним\w*|этимологи\w*|мағынасы)\s+(?:слова\s+)?"
+                      r"[«\"]?([A-Za-zА-Яа-яЁёӘәІіҢңҒғҮүҰұҚқӨөҺһ-]{2,40})", re.I)
+
+
+def dictionary_word(query: str) -> str | None:
+    """The word a dictionary question asks about: «что значит слово презумпция», «значение слова …», «синоним к …»."""
+    m = _WORD_RX.search(query or "") or _MEAN_RX.search(query or "")
+    if not m:
+        return None
+    w = m.group(1).strip("-").lower()
+    return None if w in ("слово", "слова", "термин", "понятие") else w
+
+
+def parse_wiktionary(text: str) -> dict:
+    """Plain ru.wiktionary extract -> {meanings, synonyms, antonyms, etymology} (the first language section)."""
+    first = re.split(r"\n= [^=]", "\n" + (text or ""))
+    body = first[1] if len(first) > 1 else text or ""
+
+    def section(name):
+        m = re.search(r"={3,4}\s*" + name + r"\s*={3,4}\n(.*?)(?=\n={2,4}[^=]|\Z)", body, re.S)
+        if not m:
+            return []
+        lines = [ln.strip() for ln in m.group(1).splitlines() if ln.strip() and ln.strip() not in ("—", "?")]
+        return list(dict.fromkeys(lines))
+
+    meanings = [re.split(r"\s*◆", ln)[0].strip() for ln in section("Значение")]
+    examples = [ln.split("◆", 1)[1].strip() for ln in section("Значение") if "◆" in ln]
+    ety = " ".join(section("Этимология"))
+    return {"meanings": [m for m in meanings if len(m) > 3][:6], "examples": examples[:2],
+            "synonyms": section("Синонимы")[:4], "antonyms": section("Антонимы")[:3], "etymology": ety[:600]}
+
+
+async def wiktionary(word: str, lang: str = "ru") -> dict | None:
+    wl = _wl(lang)
+    w = ws.clean_query(word).lower()
+    if not w:
+        return None
+    for host in ([f"{wl}.wiktionary.org", "ru.wiktionary.org"] if wl != "ru" else ["ru.wiktionary.org"]):
+        ex = await _api(host, {"action": "query", "prop": "extracts", "explaintext": 1, "exsectionformat": "wiki",
+                               "redirects": 1, "titles": w})
+        pages = ((ex or {}).get("query") or {}).get("pages") or []
+        text = (pages[0].get("extract") if pages else "") or ""
+        d = parse_wiktionary(text) if text else None
+        if d and d["meanings"]:
+            return {**d, "word": w, "url": f"https://{host}/wiki/{quote(w)}", "site": host, "license": WIKI_LICENSE}
+    return None
+
+
+# ---------------------------------------------------------------- the local golden library (FTS5, read-only)
+def library(query: str, k: int = 3, kinds: tuple | None = None) -> list[dict]:
+    """[{title, text, url, site, kind, license, score}] from data/golden_library.db (empty when it is not built)."""
+    if not os.path.exists(LIB_DB):
+        return []
+    from engine.text import tokens
+    terms = [t for t in dict.fromkeys(tokens(query)) if len(t) > 1][:12]
+    if not terms:
+        return []
+    match = " OR ".join(f'"{t}"*' for t in terms)
+    sql = ("SELECT d.title, d.body, d.url, d.site, d.kind, d.license, bm25(docs_fts) AS s FROM docs_fts "
+           "JOIN docs d ON d.id = docs_fts.rowid WHERE docs_fts MATCH ?")
+    args: list = [match]
+    if kinds:
+        sql += " AND d.kind IN (%s)" % ",".join("?" * len(kinds))
+        args += list(kinds)
+    sql += " ORDER BY s LIMIT ?"
+    args.append(k)
+    try:
+        con = sqlite3.connect(f"file:{LIB_DB}?mode=ro", uri=True)
+        con.execute("PRAGMA mmap_size = 67108864")
+        try:
+            rows = con.execute(sql, args).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    return [{"title": r[0], "text": r[1], "url": r[2] or "", "site": r[3] or "golden_library", "kind": r[4],
+             "license": r[5] or "", "score": -r[6]} for r in rows]
+
+
+def library_entry(title: str, kind: str) -> dict | None:
+    if not os.path.exists(LIB_DB):
+        return None
+    try:
+        con = sqlite3.connect(f"file:{LIB_DB}?mode=ro", uri=True)
+        try:
+            r = con.execute("SELECT title, body, url, site, kind, license FROM docs WHERE kind = ? AND title = ? COLLATE NOCASE",
+                            (kind, title)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return {"title": r[0], "text": r[1], "url": r[2] or "", "site": r[3] or "", "kind": r[4], "license": r[5] or ""} if r else None
