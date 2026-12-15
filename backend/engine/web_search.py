@@ -36,6 +36,10 @@ import httpx
 from engine.text import lemmas, scrub
 
 ENGINES = [e.strip() for e in os.environ.get("WEB_ENGINES", "brave,rss,wiki,ddg,startpage").split(",") if e.strip()]
+# V3.0 OFFLINE_KNOWLEDGE=1: the only network left in a dialogue is the four open KZ news feeds (and their own pages)
+OFFLINE = os.environ.get("OFFLINE_KNOWLEDGE", "1").strip() not in ("0", "false", "no")
+if OFFLINE:
+    ENGINES = [e for e in ENGINES if e == "rss"] or ["rss"]
 BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
 BRAVE_KEY = os.environ.get("BRAVE_SEARCH_KEY", "").strip()       # never logged; empty = the API step is skipped
 # open RSS feeds (no keys, no captchas): «name=url» pairs, comma-separated, override with RSS_FEEDS in .env
@@ -585,7 +589,14 @@ def extract(html: str, url: str = "") -> dict:
     return {"title": title, "text": text[:20000], "site": host}
 
 
+def _feed_host(url: str) -> bool:
+    host = (httpx.URL(url).host or "").removeprefix("www.")
+    return any(host == urlsplit(f).hostname.removeprefix("www.") for f in FEEDS.values())
+
+
 async def fetch_page(url: str) -> dict | None:
+    if OFFLINE and not _feed_host(url):
+        return None                               # offline: only the news outlets' own pages may be read
     key = _key("page", url)
     hit = await asyncio.to_thread(cache_get, key)
     if hit is not None:

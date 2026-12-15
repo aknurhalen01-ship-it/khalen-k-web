@@ -72,7 +72,7 @@ def sentences(doc: dict, di: int) -> list[dict]:
     out, pos = [], 0
     for line in (doc.get("text") or "").split("\n"):
         line = " ".join(line.split())
-        if not line:
+        if not line or line.startswith("=="):          # a section heading of a local article is not a sentence
             continue
         parts = [line] if len(line) < 160 and (_UNITS.search(line) or _STEP.match(line)) else _SPLIT.split(line)
         for s in parts:
@@ -387,3 +387,188 @@ def synthesize(query: str, docs: list[dict], lang: str = "ru", kind: str | None 
     mark = MARK["kz" if lang == "kz" else "ru"]
     text = "\n\n".join(p for p in (mark, body, src_text) if p)
     return {"kind": kind, "text": text, "body": body, "sources": cards, "sentences": len(sents)}
+
+
+# ================================================================ V3.0: the living voice of Khalen AI
+# The facts are still only sentences of the cited sources ([n]); what changes is the dramaturgy around them:
+#   explain   — the essence first, then 2–3 facets with short bridging beats, a short closing line from the sources;
+#   dialectic — «Суть» (the strongest thesis) -> «Контраст» (where it breaks: contra-marked sentences) ->
+#               «Синтез и вывод» (a persona_core thesis of Khalen AI + a practical sentence);
+#   follow-ups on the same thread — why (causal sentences), example, deeper (unused sections), simpler, practice,
+#               contrast / reverse, link (sentences that hold both ideas).
+# Bridging beats are fixed templates (never facts), chosen deterministically by the query so the rhythm varies.
+_BANNED = re.compile(r"как (искусственный интеллект|ии|языковая модель|нейросеть)[, ]+я|я всего лишь (программа|модель|ии)|"
+                     r"как языковая модель", re.I)
+_CAUSE = re.compile(r"(?<!\w)(потому что|поскольку|так как|из-за|благодаря|в результате|вследствие|причин\w*|поэтому|"
+                    r"объясня\w*|обусловлен\w*|приводит к|вызыва\w*|основан\w* на|за счёт|за счет)(?!\w)", re.I)
+_EXAMPLE = re.compile(r"(?<!\w)(например|к примеру|в частности|так,|скажем|таких как|такие как|в том числе|мысалы)(?!\w)", re.I)
+_PRACT = re.compile(r"(?<!\w)(применя\w*|использу\w*|на практике|позволя\w*|служ\w*|в быту|в промышленности|в технике|"
+                    r"в повседневной|помога\w*|работа\w*|устанавлива\w*|қолданыл\w*)(?!\w)", re.I)
+_DEF = re.compile(r"\s(—|–|-|это|является|называют|называется)\s", re.I)
+
+BEATS = {
+    "ru": {"facet": ["И ещё одна грань.", "Теперь глубже.", "Важная деталь.", "Дальше — механика.", "Посмотрим шире."],
+           "short": ["Коротко:", "Если сжать до одной строки:", "Суть в одной фразе:"],
+           "essence": "Суть.", "contrast": "Контраст.", "synth": "Синтез и вывод.",
+           "no_contra": "Серьёзного возражения в моей базе нет — значит, тезис держится, но проверять его стоит на практике.",
+           "persona": "С позиции Khalen AI:", "why": "Причина — вот в чём.", "example": "Пример из источников.",
+           "deeper": "Копнём глубже.", "simpler": "Проще говоря.", "practice": "Теперь — практика.",
+           "reverse": "А теперь наоборот — где это не работает.", "link": "Связь здесь такая.",
+           "meaning": "Смысл — не в определении, а в следствиях."},
+    "kz": {"facet": ["Тағы бір қыры.", "Енді тереңірек.", "Маңызды деталь.", "Әрі қарай — механика.", "Кеңірек қарайық."],
+           "short": ["Қысқаша:", "Бір жолға сыйғызсақ:", "Бір сөйлеммен:"],
+           "essence": "Мәні.", "contrast": "Қарама-қайшылық.", "synth": "Синтез және қорытынды.",
+           "no_contra": "Менің базамда елеулі қарсы дәлел жоқ — тезис тұр, бірақ оны тәжірибеде тексерген жөн.",
+           "persona": "Khalen AI ұстанымы:", "why": "Себебі мынада.", "example": "Дереккөздерден мысал.",
+           "deeper": "Тереңірек қарайық.", "simpler": "Қарапайым тілмен.", "practice": "Енді — тәжірибе.",
+           "reverse": "Ал енді керісінше — бұл қай жерде жұмыс істемейді.", "link": "Байланыс мынадай.",
+           "meaning": "Мағына анықтамада емес, салдарында."},
+}
+TONE_OPEN = {
+    "ru": {"tired": "Коротко, без лишнего.", "skeptic": "Сомнение — правильный инструмент. Вот что говорят факты.",
+           "irony": "Иронию оценил. А по существу — так.", "excited": "Хорошая тема — разберём по-настоящему."},
+    "kz": {"tired": "Қысқа, артығы жоқ.", "skeptic": "Күмән — дұрыс құрал. Деректер мынаны айтады.",
+           "irony": "Әзіліңізді түсіндім. Ал мәні бойынша — былай.", "excited": "Жақсы тақырып — шынымен талдайық."},
+}
+MARK_REFLECT = {"ru": "Сформировано ИИ Khalen AI (Закон РК № 230-VIII): это рассуждение, а не подтверждённый источником факт.",
+                "kz": "Khalen AI ЖИ құрастырды (ҚР № 230-VIII Заңы): бұл дереккөзбен расталған факт емес, пайымдау."}
+
+
+_WEAK = {"мочь", "быть", "это", "который", "весь", "такой", "свой", "тут", "здесь", "причём"}
+
+
+def skey(text: str) -> str:
+    return hashlib.blake2s(text.encode(), digest_size=4).hexdigest()
+
+
+def _pick(seed: str, pool: list, i: int = 0):
+    return pool[(int(hashlib.sha256(seed.encode()).hexdigest(), 16) + i) % len(pool)]
+
+
+def _ok(s: dict, used: set) -> bool:
+    return skey(s["text"]) not in used and not _BANNED.search(s["text"]) and not _BUREAU.search(s["text"])
+
+
+def compose(query: str, docs: list[dict], lang: str = "ru", mode: str = "explain", tone: str | None = None,
+            persona: list[dict] | None = None, used: set | None = None, anchor: str = "", extra: str = "") -> dict:
+    """{"text" (marked, with sources), "body", "sources", "used" (sentence keys), "mode"} — empty body when the sources
+    have nothing for this mode (the caller then reflects honestly instead of inventing)."""
+    lg = "kz" if lang == "kz" else "ru"
+    B = BEATS[lg]
+    used = set(used or ())
+    persona = persona or []
+    all_docs = docs + persona
+    sents = [s for i, d in enumerate(all_docs) for s in sentences(d, i)]
+    fact_sents = [s for s in sents if s["doc"] < len(docs)]
+    pers_sents = [s for s in sents if s["doc"] >= len(docs) and _ok(s, used)]
+    q = " ".join(x for x in (query, anchor, extra) if x)
+    ranked = [s for s in rank(q, fact_sents) if _ok(s, used)]
+    taken: list = []
+
+    def take(cands, n=1):
+        out = []
+        for s in cands:
+            if len(out) >= n:
+                break
+            if s not in taken and all(s["text"] != t["text"] for t in taken):
+                out.append(s)
+                taken.append(s)
+        return out
+
+    parts: list[str] = []
+    if tone in TONE_OPEN[lg] and mode in ("explain", "dialectic"):
+        parts.append(TONE_OPEN[lg][tone])
+    brief = tone == "tired"
+    if mode == "explain" or mode == "simpler":
+        lead_pool = sorted([s for s in ranked if s["doc"] == 0 and s["pos"] < 4 and _DEF.search(s["text"])],
+                           key=lambda s: s["pos"]) or ranked
+        if mode == "simpler":
+            lead_pool = sorted(lead_pool[:6], key=lambda s: len(s["text"]))
+            parts.append(B["simpler"])
+        lead = take(lead_pool)
+        if not lead:
+            return {"text": "", "body": "", "sources": [], "used": [], "mode": mode}
+        parts.append(_cite(lead[0]))
+        if mode == "explain" and not brief:
+            facets = take([s for s in ranked if s is not lead[0]], 3)
+            for i, s in enumerate(facets):
+                if i in (0, 2) and len(facets) > 1:
+                    parts.append(_pick(query, B["facet"], i))
+                parts.append(_cite(s))
+            short = [s for s in ranked[:12] if s not in taken and 30 <= len(s["text"]) <= 120]
+            if short:
+                parts.append(f"{_pick(query, B['short'])} {_cite(take(short)[0])}")
+    elif mode in ("dialectic", "meaning", "reverse"):
+        m = mine(ranked)
+        lead_doc = ranked[0]["doc"] if ranked else 0
+        if mode == "reverse":
+            thesis, contra = [], take(m["contra"], 2)
+            if not contra:
+                return {"text": "", "body": "", "sources": [], "used": [], "mode": mode}
+        else:
+            thesis = take([s for s in ranked if s not in m["contra"] and s["doc"] == lead_doc], 1 if brief else 2)
+            if not thesis and not (mode == "meaning" and pers_sents):     # «смысл» may rest on the persona alone
+                return {"text": "", "body": "", "sources": [], "used": [], "mode": mode}
+            contra = take(m["contra"], 1)            # one stays in reserve for «А если наоборот?»
+        if mode == "meaning":
+            parts += [B["meaning"]] + [_cite(x) for x in thesis]
+        elif mode == "reverse":
+            parts += [B["reverse"]] + ([_cite(s) for s in contra] or [B["no_contra"]])
+        if mode == "dialectic":
+            parts.append(f"{B['essence']} " + " ".join(_cite(s) for s in thesis))
+            parts.append(f"{B['contrast']} " + (" ".join(_cite(s) for s in contra) if contra else B["no_contra"]))
+        syn = []
+        if pers_sents:
+            pr = rank(q, pers_sents)
+            best = sorted(pr, key=lambda s: -s.get("cos", 0))[:1]           # the closest thesis by meaning
+            if best:
+                taken.append(best[0])
+                syn.append(f"{B['persona']} {_cite(best[0])}")
+        prac = take([s for s in ranked if _PRACT.search(s["text"])], 1) if mode != "reverse" else []
+        syn += [_cite(s) for s in prac]
+        if syn:
+            parts.append(f"{B['synth']} " + " ".join(syn))
+    else:
+        rx = {"why": _CAUSE, "example": _EXAMPLE, "practice": _PRACT}.get(mode)
+        if rx is not None:
+            pool = [s for s in ranked if rx.search(s["text"])]
+        elif mode == "link":
+            terms = [set(lemmas(anchor)) - _WEAK, set(lemmas(extra)) - _WEAK]
+            pool = [s for s in ranked if all(t & set(s.get("terms") or lemmas(s["text"])) for t in terms if t)]
+        else:                                     # deeper: the best unused sentences, later sections welcome
+            pool = sorted(ranked[:14], key=lambda s: -s["pos"] * 0.01 - s["score"])
+        got = take(pool, 2 if mode != "deeper" else 3)
+        if not got:
+            return {"text": "", "body": "", "sources": [], "used": [], "mode": mode}
+        parts.append(B.get(mode, ""))
+        parts += [_cite(s) for s in got]
+        if mode == "link" and pers_sents:
+            pr = sorted(rank(q, pers_sents), key=lambda s: -s.get("cos", 0))[:1]
+            if pr:
+                taken.append(pr[0])
+                parts.append(f"{B['persona']} {_cite(pr[0])}")
+    body = "\n\n".join(plain(p) if p.endswith("]") else p for p in parts if p)
+    src_text, cards = _sources(all_docs, {s["doc"] for s in taken}, lang)
+    text = "\n\n".join(x for x in (MARK[lg], body, src_text) if x)
+    return {"text": text, "body": body, "sources": cards, "used": [skey(s["text"]) for s in taken], "mode": mode}
+
+
+SOCRATIC = {
+    "why": ("Почему это так?", "Неге олай?"), "contrast": ("В чём здесь главное противоречие?", "Мұндағы басты қайшылық неде?"),
+    "practice": ("Разобрать с точки зрения практики", "Тәжірибе тұрғысынан талдау"), "example": ("Приведи пример", "Мысал келтір"),
+    "deeper": ("Раскрой глубже", "Тереңірек аш"), "simpler": ("Объясни проще", "Қарапайым түсіндір"),
+    "link": ("Связать с физическим ИИ", "Физикалық ЖИ-мен байланыстыру"), "meaning": ("А в чём тогда смысл?", "Онда мәні неде?"),
+    "reverse": ("А если наоборот?", "Ал керісінше болса?"),
+}
+_NEXT = {"explain": ["why", "contrast", "example", "deeper"], "simpler": ["why", "example", "deeper"],
+         "dialectic": ["practice", "reverse", "link", "meaning"], "meaning": ["practice", "reverse", "why"],
+         "reverse": ["meaning", "practice", "why"], "why": ["example", "contrast", "deeper"],
+         "example": ["why", "practice", "deeper"], "deeper": ["why", "contrast", "practice"],
+         "practice": ["contrast", "link", "example"], "link": ["meaning", "practice", "contrast"]}
+
+
+def socratic(mode: str, lang: str, last: list | None = None, n: int = 3) -> list[str]:
+    """Chips that continue the thought: Socratic questions / a change of angle, never the same as the last turn."""
+    i = 1 if lang == "kz" else 0
+    out = [SOCRATIC[k][i] for k in _NEXT.get(mode, _NEXT["explain"]) if SOCRATIC[k][i] not in (last or [])]
+    return out[:n]

@@ -198,3 +198,72 @@ def nodes(st: dict, episode=None) -> list[dict]:
 
 def episode_modalities(st: dict, episode=None) -> set:
     return {m for n in nodes(st, episode) for m in n["mod"]}
+
+
+# ================================================================ V3.0: dialogue continuity + subtext
+# st["focus"] — the active thread of a knowledge conversation (short strings and sentence keys only, no free text):
+#   {"t": [titles ≤ 3], "q": the topic words ≤ 120, "p": profile, "m": last mode, "u": used sentence keys ≤ 80,
+#    "c": last chips, "n": turns on this thread}
+_FOLLOW = [
+    ("why", r"^(а\s+)?(почему|зачем|отчего|с чего бы|из-за чего|в чём причина|неге|не үшін)\b|^почему это так"),
+    ("reverse", r"(а\s+)?если наоборот|а наоборот|обратн\w+ сторон|где (это|он|она) не работает|керісінше"),
+    ("contrast", r"(раскрой|покажи|в чём|где)\s+(здесь\s+)?(главное\s+)?(контраст|противоречи\w*|конфликт)|контраст|"
+                 r"противоречи|а кто (против|спорит)|возражени|қайшылық"),
+    ("meaning", r"(в чём|какой)\s+(тогда\s+)?(смысл|суть)|а смысл|и что (из этого|дальше)|зачем (это|всё это)|мәні неде"),
+    ("example", r"(приведи|дай|покажи|а)\s+пример|например\?|на примере|мысал"),
+    ("practice", r"(с точки зрения|на) практик|а на деле|как применить|что (мне )?с этим делать|тәжірибе"),
+    ("simpler", r"(объясни|скажи|расскажи)\s+(попроще|проще)|проще( говоря)?\??$|не понял|непонятно|қарапайым"),
+    ("deeper", r"(раскрой|развей|углуби|продолжи)\w*\s*(мысль|тему|глубже)?|глубже|подробнее|дальше|ещё|еще|а дальше|тереңірек|толығырақ"),
+    ("link", r"(причём|при чем|при чём) (тут|здесь)\s+(?P<x>.{2,60}?)\??$|(связать|связан\w*|связь) с\s+(?P<y>.{2,60}?)\??$|"
+             r"а как (это|же) (насчёт|насчет|с)\s+(?P<z>.{2,60}?)\??$"),
+]
+_FOLLOW_RX = [(k, re.compile(rx, re.I)) for k, rx in _FOLLOW]
+_TONES = [
+    ("tired", r"устал|надоел|нет сил|выгор|задолбал|сил нет|шаршадым|мезі болдым"),
+    ("skeptic", r"сомневаюсь|не верю|да ладно|неужели|разве\b|чушь|бред|сказки|враньё|вранье|ой ли|күмәнім"),
+    ("irony", r"ну да,? конечно|ага,? конечно|ха-?ха|ахах|😏|🙃|\)\)\)|ну-ну|типа умный"),
+    ("excited", r"круто|вау|огонь|обожаю|интересно!|класс!|!!|🔥|кайф|керемет"),
+    ("philosophical", r"смысл (жизни|бытия|всего)|бытие|сущност|истин\w*|сознани\w*|свобод\w* воли|что есть|в чём смысл|"
+                      r"почему (мы|люди|человек)|может ли (машина|ии|робот)|что важнее|добро и зло|справедливост|"
+                      r"душ[аиу]\b|вечн\w*|экзистенц|мағына|болмыс"),
+]
+_TONES_RX = [(k, re.compile(rx, re.I)) for k, rx in _TONES]
+
+
+def tone(text: str) -> str:
+    """tired | skeptic | irony | excited | philosophical | neutral — the subtext that sets depth and rhythm."""
+    for k, rx in _TONES_RX:
+        if rx.search(text or ""):
+            return k
+    return "neutral"
+
+
+def focus(st: dict) -> dict | None:
+    f = st.get("focus")
+    return f if isinstance(f, dict) and f.get("t") else None
+
+
+def set_focus(st: dict, titles: list, topic: str, profile: str, mode: str, used: list, chips: list, keep: bool = False) -> None:
+    old = focus(st) if keep else None
+    u = ((old or {}).get("u") or []) + [x for x in used if isinstance(x, str)]
+    st["focus"] = {"t": [str(t)[:120] for t in titles if t][:3] or ((old or {}).get("t") or [])[:3], "q": (topic or "")[:120],
+                   "p": profile, "m": mode, "u": u[-80:], "c": [str(c)[:80] for c in chips][:5],
+                   "n": ((old or {}).get("n", 0) + 1) if old else 1}
+
+
+def followup(st: dict, text: str) -> dict | None:
+    """A short follow-up on the active thread («Почему?», «А если наоборот?», «Причём тут роботы?») -> {"kind", "extra"}."""
+    f = focus(st)
+    t = (text or "").strip()
+    if not f or not t or len(t.split()) > 9 or re.match(r"^.{2,120}?:\s+\S", t):   # «Статья: Раздел» is a section chip
+        return None
+    for k, rx in _FOLLOW_RX:
+        m = rx.search(t)
+        if m:
+            extra = ""
+            if k == "link":
+                extra = next((g for g in (m.groupdict().get(x) for x in ("x", "y", "z")) if g), "").strip(" ?.!»«\"")
+            return {"kind": k, "extra": extra}
+    if t in (f.get("c") or []):
+        return {"kind": "deeper", "extra": ""}
+    return None

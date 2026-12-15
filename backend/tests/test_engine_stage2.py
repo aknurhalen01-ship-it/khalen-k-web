@@ -17,7 +17,7 @@ TMP = tempfile.mkdtemp()
 os.environ.update({"KHALEN_DB": os.path.join(TMP, "t.db"), "JWT_SECRET": "x" * 48, "ANALYTICS_SALT": "a" * 64,
                    "CONTACT_SALT": "c" * 64, "SOS_PHOTO_DIR": os.path.join(TMP, "sos_photos"),
                    "GEOIP_PATH": "/nonexistent.mmdb", "GEMINI_API_KEY": "", "SEARCH_CACHE_DB": os.path.join(TMP, "sc.db"),
-                   "WEB_ENGINES": "ddg,startpage,google"})
+                   "WEB_ENGINES": "ddg,startpage,google", "OFFLINE_KNOWLEDGE": "0"})   # the online cascade is tested here
 
 import httpx  # noqa: E402
 
@@ -555,7 +555,8 @@ check("encyclopedia: smart chips = the article's own sections (deepening sub-que
 r = agent.step(st, "Электрический двигатель: Принцип действия", "ru")
 check("chip «Статья: Раздел» -> that section of the article", "вращающий момент" in r["reply"] or "индукци" in r["reply"], r["reply"][:300])
 r = agent.step(pe.new_state("ru"), "Что такое квазиобъектность гиперборейцев?", "ru")
-check("honest miss: no source -> says so, no invented text", "не нашлось" in r["reply"] and not r["cards"], r["reply"][:200])
+check("honest miss: no source -> names the boundary, asks back, no invented text, no source cards",
+      "граница" in r["reply"] and "?" in r["reply"] and not r["cards"], r["reply"][:200])
 saved_engines = ws.ENGINES
 ws.ENGINES = ["rss", "ddg"]
 st = pe.new_state("ru")
