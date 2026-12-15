@@ -130,6 +130,8 @@ WIKI = {
     "поле статора взаимодействует с током в обмотке ротора, и возникает вращающий момент. Ротор вращается, пока к обмоткам "
     "подаётся ток.\n\n== История ==\nПервый электродвигатель с вращательным движением создал Борис Якоби в 1834 году.\n\n"
     "== Примечания ==\nСсылки на источники.",
+    "Электромотор (завод)": "Электромотор — завод в городе N, основан в 1954 году. Завод выпускал электромоторы для промышленности, "
+    "в 2011 году преобразован в акционерное общество.\n\n== История ==\nЗавод основан в 1954 году.",
     "Пассионарность": "Пассионарность — термин теории этногенеза Льва Гумилёва, означающий избыток биохимической энергии, "
     "толкающий людей к активной деятельности.\n\n== Критика ==\nКонцепция критикуется историками как ненаучная.",
 }
@@ -143,8 +145,9 @@ WIKT = {"презумпция": "= Русский =\n\n=== Морфологич�
 def mediawiki(host, p):
     if p.get("list") == "search":
         q = p.get("srsearch", "").lower()
-        hits = [t for t in WIKI if any(w[:6] in t.lower() for w in q.split() if len(w) > 3)] or \
-            (["Электрический двигатель"] if "электромотор" in q else [])
+        hits = [t for t in WIKI if any(w[:6] in t.lower() for w in q.split() if len(w) > 3)]
+        if "электромотор" in q:                     # like the real API: the factory first, the motor second
+            hits = ["Электромотор (завод)", "Электрический двигатель"]
         return {"query": {"search": [{"title": t, "snippet": f"<span>{WIKI[t][:80]}</span>"} for t in hits]}}
     title = p.get("titles", "")
     text = WIKT.get(title) if "wiktionary" in host else WIKI.get(title)
@@ -525,7 +528,8 @@ check("dialogue: thanks -> a short human answer", "ожалуйста" in r["rep
 st = pe.new_state("ru")
 r = agent.step(st, "Кто ты?", "ru")
 check("self: «Кто ты?» -> an answer from the platform docs (golden library / khalen_ai.md), marked, khalen-k.com card",
-      r["reply"].startswith(sy.MARK["ru"]) and "Khalen AI" in r["reply"] and r["cards"] and r["cards"][0]["site"] == "khalen-k.com"
+      r["reply"].startswith(sy.MARK["ru"]) and "Khalen AI — когнитивный ИИ" in r["reply"] and r["cards"]
+      and r["cards"][0]["site"] == "khalen-k.com"
       and r["options"], r["reply"][:300])
 reset()
 HITS["mw"] = 0
@@ -544,6 +548,8 @@ r = agent.step(st, "Как устроен электромотор?", "ru")
 check("encyclopedia: «Как устроен электромотор?» -> Wikipedia extract (stator / rotor / induction), marked, licensed source card",
       r["reply"].startswith(sy.MARK["ru"]) and ("статор" in r["reply"] or "индукци" in r["reply"]) and r["cards"]
       and "wikipedia.org" in r["cards"][0]["url"] and "CC BY-SA" in r["cards"][0]["ref"] and "Примечания" not in r["reply"], r["reply"][:500])
+check("encyclopedia: an article with a bracket qualifier the question did not ask for («(завод)») is not the lead",
+      "завод" not in r["reply"].split("Источники")[0].split("Главное")[0], r["reply"][:300])
 check("encyclopedia: smart chips = the article's own sections (deepening sub-questions)",
       "Электрический двигатель: Принцип действия" in r["options"], r["options"])
 r = agent.step(st, "Электрический двигатель: Принцип действия", "ru")

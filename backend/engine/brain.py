@@ -43,6 +43,10 @@ _DEFINE = re.compile(r"(?<!\w)(что такое|что значит|что оз
                      r"как работает|как работают|принцип (работы|действия)|почему|зачем нужн\w*|чем отличается|"
                      r"расскажи (о|об|про)|объясни\w*|история\s|деген не|дегеніміз не|қалай жұмыс)", re.I)
 _NEWSQ = re.compile(r"(?<!\w)(что нового|что слышно|что пишут|новост\w*|последние (события|известия)|не жаңалық|жаңалық\w*)", re.I)
+_SELF_SECTIONS = [(r"устроен|работаешь|думаешь|архитектур|откуда .*(информаци|данн|знани)", "Как устроен"),
+                  (r"принцип", "Принципы"), (r"создал|сделал|написал|придумал|автор|создатель|кім (жасады|жазды)", "Автор"),
+                  (r"умеешь|можешь|помочь|не істей", "Чем Khalen AI может помочь"), (r"не умеешь|ограничени", "Ограничения"),
+                  (r"прав|кодекс|закон|аппк", "Правовой контур")]
 _SECTION = re.compile(r"^(.{2,120}?):\s+(.{2,120})$")
 
 PROFILES = ("chat", "self", "dict", "wiki", "news", "howto", "essay", "legal")
@@ -280,7 +284,18 @@ async def think(st: dict, text: str, lang: str, parse: dict) -> dict:
     mark = synthesizer.MARK["kz" if lang == "kz" else "ru"]
     if prof == "self":
         docs = await asyncio.to_thread(_platform_docs)
-        syn = await asyncio.to_thread(synthesizer.synthesize, text, docs, lang, "reference")
+        low = (text or "").lower()
+        want = next((sec for rx, sec in _SELF_SECTIONS if re.search(rx, low)), "Кто такой")
+        docs = sorted(docs, key=lambda d: not d.get("title", "").startswith(want))     # the asked section leads
+        lead = docs[:1]
+        syn = await asyncio.to_thread(synthesizer.synthesize, text, lead, lang, "reference")
+        if lead:
+            first = " ".join(re.split(r"(?<=[.!?])\s+", lead[0]["text"])[:3])
+            body = f"{first} [1]"
+            syn["text"] = "\n\n".join([mark, body, L(lang, "Источники:", "Дереккөздер:") + f"\n[1] {lead[0]['title']} — {lead[0]['url']}"])
+            syn["body"] = body
+            syn["sources"] = [{"type": "source", "n": 1, "title": lead[0]["title"], "site": lead[0].get("site") or "khalen-k.com",
+                               "url": lead[0].get("url") or "https://khalen-k.com/", "ref": f"[1] {lead[0].get('site') or ''}"}]
         asked = (text or "").lower()
         chips = [c for c in (L(lang, "Как ты устроен?", "Қалай құрылғансың?"), L(lang, "Какие у тебя принципы?", "Қандай қағидаларың бар?"),
                              L(lang, "Кто тебя создал?", "Сені кім жасады?"), L(lang, "Что ты умеешь?", "Не істей аласың?"))

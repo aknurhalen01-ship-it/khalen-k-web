@@ -74,6 +74,9 @@ def _sections(text: str) -> tuple[str, list[tuple[str, str]]]:
     return intro, out
 
 
+_AMBIG = re.compile(r"может (означать|относиться|иметь)|многозначн|значения:|мағыналары:|may refer to", re.I)
+
+
 async def wikipedia(query: str, lang: str = "ru", n: int = 2) -> list[dict]:
     """[{title, url, site, text, sections, license}] — the best n articles (title overlap with the topic first)."""
     wl = _wl(lang)
@@ -81,24 +84,39 @@ async def wikipedia(query: str, lang: str = "ru", n: int = 2) -> list[dict]:
     if len(topic) < 2:
         return []
     host = f"{wl}.wikipedia.org"
-    data = await _api(host, {"action": "query", "list": "search", "srsearch": topic, "srlimit": 5, "srprop": "snippet"})
-    found = ((data or {}).get("query") or {}).get("search") or []
     tstems = {stem(w) for w in norm_text(topic).split()}
 
-    def score(i_r):
-        i, r = i_r
-        title = {stem(w) for w in norm_text(r.get("title", "")).split()}
-        return (-len(tstems & title), i)
-
-    best = [r for _, r in sorted(enumerate(found), key=score)][:n]
-    out = []
-    for r in best:
-        title = r.get("title", "")
+    async def extract(title):
         ex = await _api(host, {"action": "query", "prop": "extracts", "explaintext": 1, "exsectionformat": "wiki",
                                "redirects": 1, "titles": title})
         pages = ((ex or {}).get("query") or {}).get("pages") or []
-        text = (pages[0].get("extract") if pages else "") or ""
-        if len(text) < 80:
+        return (pages[0].get("title") or title, pages[0].get("extract") or "") if pages and not pages[0].get("missing") else (title, "")
+
+    # 1) the topic itself as a title (redirects followed: «Электромотор» -> «Электрический двигатель»)
+    direct = await extract(topic[:1].upper() + topic[1:]) if len(topic.split()) <= 4 else (topic, "")
+    picked = [direct] if len(direct[1]) >= 200 and not _AMBIG.search(direct[1][:400]) else []
+    # 2) the search API; a qualifier in brackets the question does not ask about («(завод)») goes last
+    data = await _api(host, {"action": "query", "list": "search", "srsearch": topic, "srlimit": 5, "srprop": "snippet"})
+    found = ((data or {}).get("query") or {}).get("search") or []
+
+    def score(i_r):
+        i, r = i_r
+        t = r.get("title", "")
+        title = {stem(w) for w in norm_text(re.sub(r"\(.*?\)", "", t)).split()}
+        qual = {stem(w) for w in norm_text(" ".join(re.findall(r"\((.*?)\)", t))).split()}
+        return (bool(qual - tstems), -len(tstems & title), i)
+
+    for _, r in sorted(enumerate(found), key=score):
+        if len(picked) >= n:
+            break
+        if any(r.get("title", "").lower() == p[0].lower() for p in picked):
+            continue
+        if picked and score((0, r))[0]:            # «Электромотор (завод)» is noise once the motor itself is found
+            break
+        picked.append(await extract(r.get("title", "")))
+    out = []
+    for title, text in picked:
+        if len(text) < 80 or _AMBIG.search(text[:400]):
             continue
         intro, secs = _sections(text[:60000])
         body = intro + "\n" + "\n".join(f"{h}\n{b}" for h, b in secs[:6])
