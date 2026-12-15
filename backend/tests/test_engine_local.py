@@ -188,8 +188,9 @@ check("scope: an obvious criminal-procedure matter -> out_of_scope «criminal»,
 ai, txt = finalized(r_formal)
 check("legal_output: the draft opens with the Art. 21 (230-VIII) service line", ai["draft_document"].startswith(lo.SERVICE_LINE["ru"]))
 check("legal_output: the exported text opens with AI_NOTICE (230-VIII)", txt.startswith(lo.AI_NOTICE["ru"]) and "230-VIII" in txt.splitlines()[0])
-check("legal_output: every article link is the canonical adilet.zan.kz APPC URL",
-      ai["articles"] and all(a["adilet_url"] == lo.ADILET_RU for a in ai["articles"]), [a["adilet_url"] for a in ai["articles"]])
+check("legal_output: every APPC article links to the adilet.zan.kz APPC page (an exact article / highlight kept)",
+      ai["articles"] and all(a["adilet_url"].startswith(lo.ADILET_RU) for a in ai["articles"] if a["kind"] == "procedure")
+      and all(a["adilet_url"].startswith("https://adilet.zan.kz/") for a in ai["articles"]), [a["adilet_url"] for a in ai["articles"]])
 check("legal_output: the old «шаблоны без ИИ» note is gone (it IS AI output now), empty Дата/Подпись removed",
       "без ИИ" not in ai["draft_document"] and "Подпись: ____" not in ai["draft_document"])
 ai_kz, txt_kz = finalized(r_kz, "kk")
@@ -217,6 +218,24 @@ check("async analyze(): real steps extract running/done -> qualify running/done"
 import app  # noqa: E402
 
 app._init_db()
+# ---------------------------------------------------------------- 5a. Әділет links: an exact paragraph, nothing else
+HL = "https://adilet.zan.kz/rus/docs/K2000000350#z72:~:text=%D0%B2%D1%81%D0%B5%D1%81%D1%82%D0%BE%D1%80%D0%BE%D0%BD%D0%BD%D0%B5"
+check("adilet_url: an APPC article anchor + Text Fragment highlight is kept",
+      lo.adilet_url(HL, "АППК РК", "ru") == HL and lo.adilet_url("https://adilet.zan.kz/rus/docs/K1500000414#z123", "ТК РК", "ru")
+      == "https://adilet.zan.kz/rus/docs/K1500000414#z123")
+check("adilet_url: an unsafe fragment / another host never passes",
+      lo.adilet_url("https://adilet.zan.kz/rus/docs/K2000000350#javascript:alert(1)", "АППК РК", "ru") == lo.ADILET_RU
+      and lo.adilet_url("https://evil.example/rus/docs/K1500000414#z1", "ТК РК", "ru").startswith("https://adilet.zan.kz/rus/search/"))
+fin = lo.finalize({"analysis": f"Нарушены [ст. 72 АППК РК]({HL}) и [ст. 1](https://evil.example/x). ИИН 900101300123.",
+                   "articles": [{"act_name": "Трудовой кодекс Республики Казахстан", "article": "ст. 152",
+                                 "violation_reason": "Профильная норма", "adilet_url": "https://adilet.zan.kz/rus/docs/K1500000414#z152",
+                                 "kind": "profile"}]}, "ru", lambda s: scrub_pii(s)[0])
+check("finalize: [label](url) markers survive the Zero-PII pass, URLs validated (foreign -> Әділет search), PII scrubbed",
+      f"[ст. 72 АППК РК]({HL})" in fin["analysis"] and "evil.example" not in fin["analysis"]
+      and "900101300123" not in fin["analysis"] and fin["articles"][0]["kind"] == "profile"
+      and fin["articles"][0]["adilet_url"].endswith("#z152"), fin["analysis"])
+check("render_text: markers become plain words", "Нарушены ст. 72 АППК РК и ст. 1." in lo.render_text(fin, "ru", "complaint"))
+
 # ---------------------------------------------------------------- 5b. the structure follows the real outcome (V2.1)
 CH = lambda *st: [{"check": c, "status": s} for c, s in zip(("competence", "deadlines", "hearing", "act_requisites"), st)]  # noqa: E731
 check("outcome(): a violated check or a formal / ignored demand -> violations",
@@ -233,9 +252,10 @@ if HAVE_MODEL:
           and next(c for c in clean["checks"] if c["check"] == "deadlines")["status"] == "ok",
           (clean["outcome"], [m["verdict"] for m in clean["demand_matrix"]]))
     check("clean: no forced complaint — draft_document is empty (not a lone service line), no «violated» norms",
-          clean["draft_document"] == "" and ai_c["draft_document"] == "" and ai_c["articles"] == [], repr(ai_c["draft_document"][:80]))
+          clean["draft_document"] == "" and ai_c["draft_document"] == "" and lo.HEADINGS["ru"]["articles"] not in txt_c
+          and all(a["kind"] in ("procedure", "profile") for a in ai_c["articles"]), repr(ai_c["draft_document"][:80]))
     check("clean: the analysis says so honestly (merits, terms, form; a complaint would likely be refused)",
-          "Признаков отписки не выявлено" in clean["analysis"] and "ст. 76" in clean["analysis"]
+          "признаков скрытой отписки не выявлено" in clean["analysis"] and "ст. 76" in clean["analysis"]
           and "приведёт к отказу" in clean["analysis"], clean["analysis"][:300])
     check("clean: render_text — «ПРАВОВАЯ ОЦЕНКА: ПРИЗНАКОВ ОТПИСКИ НЕ ВЫЯВЛЕНО» + recommendation, no «нарушения», no draft heading",
           lo.HEADINGS["ru"]["clean"] in txt_c and lo.HEADINGS["ru"]["advice"] in txt_c
@@ -261,6 +281,44 @@ if HAVE_MODEL:
     check("silence before the art. 76 term ends: no complaint on inaction yet — «insufficient», the term is named",
           r_soon["result"]["outcome"] == "insufficient" and any("ещё не истёк" in m for m in r_soon["result"]["missing"]),
           (r_soon["result"]["outcome"], r_soon["result"]["missing"]))
+    # V3.1: substance over paper — a perfectly formatted brush-off (letterhead, outgoing number, signature, the art. 91
+    # appeal clause, quotes of the law) that decides nothing is a hidden brush-off, not a lawful answer
+    POLISHED = ("АКИМАТ РАЙОНА\nОтдел земельных отношений\nИсх. № 3Т-1452 от 01.12.2026\n\n"
+                "На Ваше обращение от 12.11.2026, зарегистрированное в установленном порядке, сообщаем следующее.\n\n"
+                "В соответствии со статьёй 76 Административного процедурно-процессуального кодекса Республики Казахстан "
+                "обращения рассматриваются в срок пятнадцать рабочих дней. Согласно Налоговому кодексу Республики Казахстан "
+                "справка об отсутствии задолженности выдаётся в порядке, установленном законодательством.\n\n"
+                "Разъясняем, что начисление пени производится в соответствии с законодательством Республики Казахстан за "
+                "каждый день просрочки исполнения обязательства.\n\n"
+                "Вопрос сверки платежей регулируется нормами действующего законодательства. Рекомендуем обратиться в "
+                "уполномоченный орган в установленном законодательством порядке. Ваше обращение принято к сведению.\n\n"
+                "В соответствии со статьёй 91 АППК РК в случае несогласия с ответом Вы вправе обжаловать его в вышестоящий "
+                "орган или в суд.\n\nЗаместитель акима района")
+    r_pol = appk_local.run(APP, POLISHED, META, "ru")
+    pol = r_pol["result"]
+    v_pol = [m["verdict"] for m in pol["demand_matrix"]]
+    st_pol = {c["check"]: c["status"] for c in pol["checks"]}
+    ai_pol, txt_pol = finalized(r_pol)
+    check("perfectly formatted brush-off: no demand counts as decided — each is a hidden brush-off («formal») or ignored",
+          len(v_pol) == 3 and "answered" not in v_pol and v_pol.count("formal") >= 2, v_pol)
+    check("perfectly formatted brush-off: letterhead + appeal clause give no credit — act_requisites = violation "
+          "(art. 10, 72, 79), the term itself kept", st_pol["act_requisites"] == "violation" and st_pol["deadlines"] == "ok"
+          and "ст. 10, 72" in next(c["finding"] for c in pol["checks"] if c["check"] == "act_requisites"), st_pol)
+    check("perfectly formatted brush-off: outcome «violations», «Скрытая отписка» in the analysis and a complaint draft "
+          "that names it with art. 10, 72, 79", pol["outcome"] == "violations" and "Скрытая отписка" in pol["analysis"]
+          and "ЖАЛОБА" in ai_pol["draft_document"] and "Скрытая отписка" in ai_pol["draft_document"]
+          and "ст. 10, 72, 79 АППК РК" in ai_pol["draft_document"], (pol["outcome"], pol["analysis"][:300]))
+    check("perfectly formatted brush-off: render_text names the verdicts «скрытая отписка»",
+          lo.VERDICT_LABELS["ru"]["formal"] in txt_pol and lo.HEADINGS["ru"]["violations"] in txt_pol)
+    if pe.db_ready():
+        links = lo.LINK_RX.findall(ai_pol["analysis"])
+        check("norms: the analysis carries [label](url) markers to the highlighted paragraph in Әділет (codes_rk.db)",
+              links and all(u.startswith("https://adilet.zan.kz/") for _, u in links)
+              and any(":~:text=" in u for _, u in links), links[:3])
+        check("norms: render_text keeps the words of a marker, never the raw [..](..) syntax",
+              "](https://" not in txt_pol.split(lo.HEADINGS["ru"]["violations"])[1].split(lo.HEADINGS["ru"]["articles"])[0])
+    else:
+        skip("norms: Әділет markers from codes_rk.db", "no codes_rk.db")
     ai_kz, txt_kz2 = finalized(appk_local.run(APP, FULL, META, "kk"), "kk")
     check("clean (kk): the Kazakh heading", lo.HEADINGS["kk"]["clean"] in txt_kz2 and ai_kz["draft_document"] == "")
 else:

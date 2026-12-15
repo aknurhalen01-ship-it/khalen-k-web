@@ -348,6 +348,8 @@ V = {   # violation nodes: (title ru, title kz, articles, severity)
     "no_reason": ("Отказ без правового обоснования", "Құқықтық негіздемесіз бас тарту", [79, 80, 11], "high"),
     "formal": ("Отказ по формальным основаниям", "Формальды негіз бойынша бас тарту", [14, 15], "warn"),
     "redirect": ("Ссылка на чужую компетенцию", "Басқа органның құзыретіне сілтеме", [65], "info"),
+    "brushoff": ("Скрытая отписка: вопрос по существу не решён", "Жасырын формальды жауап: мәселе мәні бойынша шешілмеген",
+                 [10, 72, 79], "high"),
 }
 
 
@@ -493,6 +495,7 @@ EDGES = {
     "no_reason": {"complaint": ["c_cancel", "c_remand"], "lawsuit": ["l_contest"]},
     "formal": {"complaint": ["c_formal", "c_cancel"], "lawsuit": ["l_contest", "l_compel"]},
     "redirect": {"complaint": ["c_act"], "lawsuit": ["l_compel"]},
+    "brushoff": {"complaint": ["c_remand", "c_act"], "lawsuit": ["l_action"]},
 }
 
 

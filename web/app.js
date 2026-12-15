@@ -2159,8 +2159,7 @@ function copyBtnPrimary(text, label) {
   return h('button', { class: 'btn primary', type: 'button', onclick: () => copyText(text).then(() => toast(t('toast.copied')), () => toast(t('toast.copyFail'))) }, label || t('btn.copy'));
 }
 function adiletLink(url, label) {
-  const safe = /^https:\/\/adilet\.zan\.kz\//.test(url || '') ? url : 'https://adilet.zan.kz/rus/docs/K2000000350';
-  return h('a', { class: 'adilet-link', href: safe, target: '_blank', rel: 'noopener noreferrer' }, label);
+  return h('a', { class: 'adilet-link', href: safeAdilet(url), target: '_blank', rel: 'noopener noreferrer' }, label);
 }
 /* disclaimer right above «Скопировать текст» / «Скачать .txt» of every «Проект документа» card (AI and fallback):
    the user files the document personally, under their own EDS; reference material, not a legal consultation */
@@ -2171,69 +2170,139 @@ function draftDisclaimer() {
 }
 const draftTitleKey = (target) => ({ smas: 'res.draftClaim', application: 'res.draftApplication' })[target] || 'res.draftComplaint';
 const draftFileKey = (target) => ({ smas: 'file.claim', application: 'file.application' })[target] || 'file.complaint';
-/* «Прогон и проверки ИИ»: the seven checks the MODEL performed (competence / signer, time limits, hearing,
-   requisites, jurisdiction, pre-trial order, wording risks) + the demand-by-demand matrix — no local heuristics */
-function aiRunCard(srv, ai) {
-  const matrix = ai.demand_matrix || [];
-  return h('article', { class: 'card ai-card ai-run' },
-    h('h2', null, '🧪 ', t('ai.runTitle')),
-    h('p', { class: 'muted small' }, t('ai.scenario.' + (srv.scenario || 'both'))),
-    h('h3', null, t('ai.subject')),
-    h('p', null, ai.subject || '—'),
-    h('ul', { class: 'check-list' }, (ai.checks || []).map((x) => h('li', { class: 'check-item st-' + x.status },
-      h('div', { class: 'check-head' },
-        h('b', null, t('ai.check.' + x.check)),
-        h('span', { class: 'pill st-' + x.status }, t('ai.status.' + x.status))),
-      x.finding && h('p', null, x.finding)))),
-    matrix.length > 0 && h('h3', null, t('ai.matrixTitle')),
-    matrix.length > 0 && h('ol', { class: 'matrix' }, matrix.map((m) => h('li', null,
-      h('div', { class: 'check-head' }, h('b', null, m.demand), h('span', { class: 'pill v-' + m.verdict }, t('ai.verdict.' + m.verdict))),
-      m.response && h('p', { class: 'muted small' }, t('ai.answer'), ': ', m.response)))));
+/* «Khalen AI · Когнитивный ИИ без выдумок»: the result is laid out by its real outcome — no empty static blocks.
+   clean        -> «Правовая оценка: вопрос рассмотрен по существу» + the reasoning + the norms, no draft;
+   violations   -> the interactive demand matrix (Решено / Скрытая отписка / Проигнорировано), the violations on the
+                   merits, the norms, the ready draft with copy buttons;
+   insufficient -> «Недостаточно данных для сверки»: what to add, each item jumps to its field.
+   Every norm is a link to the very paragraph in Adilet (adilet.zan.kz, #anchor:~:text= highlight). */
+const ADILET_RX = /^https:\/\/adilet\.zan\.kz\//;
+const safeAdilet = (url) => (ADILET_RX.test(url || '') ? url : 'https://adilet.zan.kz/rus/docs/K2000000350');
+/* [label](url) markers inside the analysis -> links (adilet.zan.kz only; anything else stays plain words) */
+function richText(text) {
+  const s = String(text || ''), out = [];
+  let last = 0;
+  for (const m of s.matchAll(/\[([^\[\]\n]{1,120})\]\((https?:\/\/[^\s()]{1,1500})\)/g)) {
+    if (m.index > last) out.push(s.slice(last, m.index));
+    out.push(ADILET_RX.test(m[2])
+      ? h('a', { class: 'norm-link', href: m[2], target: '_blank', rel: 'noopener noreferrer', title: t('ai.openAdiletHl') }, m[1])
+      : m[1]);
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) out.push(s.slice(last));
+  return out;
 }
+const VERDICTS_UI = ['formal', 'ignored', 'substituted', 'answered', 'not_applicable'];
+/* the demand ↔ answer matrix: colour badges, a filter by verdict, each row opens the matched part of the answer */
+function demandMatrix(matrix) {
+  const counts = {};
+  matrix.forEach((m) => { counts[m.verdict] = (counts[m.verdict] || 0) + 1; });
+  const list = h('ol', { class: 'matrix mx-list' }, matrix.map((m) => h('li', { class: 'mx-row mx-' + m.verdict, 'data-v': m.verdict },
+    h('details', null,
+      h('summary', null, h('span', { class: 'pill v-' + m.verdict }, t('ai.badge.' + m.verdict)), ' ', h('span', { class: 'mx-demand' }, m.demand)),
+      h('p', { class: 'muted small' }, m.response ? [t('ai.answer'), ': «', m.response, '»'] : t('ai.mx.none.' + m.verdict))))));
+  const kinds = VERDICTS_UI.filter((v) => counts[v]);
+  if (kinds.length < 2) return list;
+  const bar = h('div', { class: 'mx-filter', role: 'group', 'aria-label': t('ai.mx.filter') });
+  for (const [v, n] of [['all', matrix.length], ...kinds.map((k) => [k, counts[k]])]) {
+    bar.append(h('button', { class: 'mx-chip' + (v === 'all' ? ' on' : ''), type: 'button', 'aria-pressed': String(v === 'all'),
+      onclick: (e) => {
+        bar.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); });
+        list.querySelectorAll('li').forEach((li) => { li.hidden = v !== 'all' && li.dataset.v !== v; });
+      } }, `${v === 'all' ? t('ai.mx.all') : t('ai.badge.' + v)} · ${n}`));
+  }
+  return h('div', { class: 'mx' }, bar, list);
+}
+/* norms as whole-card links straight to the highlighted paragraph */
+function normCards(arts) {
+  return h('ul', { class: 'art-list' }, arts.map((a) => h('li', null,
+    h('a', { class: 'art-card norm-card k-' + (a.kind || 'procedure'), href: safeAdilet(a.adilet_url), target: '_blank', rel: 'noopener noreferrer' },
+      h('span', { class: 'norm-head' }, h('b', null, a.article), ' ', h('span', { class: 'muted small' }, a.act_name)),
+      h('span', { class: 'norm-why' }, a.violation_reason),
+      h('span', { class: 'norm-go' }, t(String(a.adilet_url || '').includes(':~:text=') ? 'ai.openAdiletHl' : 'ai.openAdilet'))))));
+}
+/* «Недостаточно данных для сверки»: each missing fact jumps to the field where it goes */
+function missingField(text) {
+  const s = String(text || '').toLowerCase();
+  if (/дат|күн|date/.test(s)) return /ответ|жауап|response/.test(s) ? '#d-response' : '#d-appeal';
+  if (/ответ органа|органның жауабы|response/.test(s)) return '#law-text';
+  return '#app-text';
+}
+function needBlock(missing) {
+  return h('ul', { class: 'need-list need-actions' }, missing.map((m) => {
+    const sel = missingField(m);
+    return h('li', null, h('span', null, m), ' ',
+      h('button', { class: 'btn ghost small', type: 'button', onclick: () => {
+        const el = $(sel);
+        if (!el) return;
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => el.focus({ preventScroll: true }), 300);
+      } }, t('ai.need.add')));
+  }));
+}
+/* the procedural checks: only the meaningful ones, folded — the substance leads */
+function checksBlock(ai) {
+  const rel = (ai.checks || []).filter((x) => !['not_applicable', 'not_checked'].includes(x.status));
+  if (!rel.length) return null;
+  return h('details', { class: 'ai-checks' },
+    h('summary', null, t('ai.checksTitle'), ` (${rel.length})`),
+    h('ul', { class: 'check-list' }, rel.map((x) => h('li', { class: 'check-item st-' + x.status },
+      h('div', { class: 'check-head' }, h('b', null, t('ai.check.' + x.check)), h('span', { class: 'pill st-' + x.status }, t('ai.status.' + x.status))),
+      x.finding && h('p', null, richText(x.finding))))));
+}
+const engineLine = (srv) => {
+  const model = (srv.models && srv.models.length ? srv.models.join(' → ') : srv.model) || '';
+  return /gemini/i.test(model) ? t('ai.model', { model }) : t('ai.engineLocal', { model: model || 'rubert-tiny2' });
+};
 function renderAiResult(srv, d) {
   const ai = srv.ai, c = ai.classification || {};
   const draftFile = t(draftFileKey(d.target));
-  // the shape follows the real outcome of the checks (violations / clean / insufficient); no forced draft
-  const outcome = ['violations', 'clean', 'insufficient'].includes(ai.outcome) ? ai.outcome : null;
+  const matrix = ai.demand_matrix || [];
+  const outcome = ['violations', 'clean', 'insufficient'].includes(ai.outcome) ? ai.outcome : 'insufficient';
   const missing = Array.isArray(ai.missing) ? ai.missing : [];
-  return [
-    aiRunCard(srv, ai),
-    h('article', { class: 'card ai-card' },
-      h('h2', null, '🤖 ', t('ai.title')),
-      h('p', { class: 'ai-mark' }, t('ai.mark')),
-      h('h3', null, t('ai.classTitle')),
-      h('dl', { class: 'ai-class' },
-        h('dt', null, t('ai.category')), h('dd', null, c.category || '—'),
-        h('dt', null, t('ai.branch')), h('dd', null, c.branch || '—'),
-        h('dt', null, t('ai.section')), h('dd', null, c.adilet_section || '—')),
-      h('h3', null, t(outcome ? 'ai.analysisTitle.' + outcome : 'ai.analysisTitle')),
-      h('div', { class: 'ai-text' }, ai.analysis),
-      missing.length > 0 && h('h3', null, t('ai.needTitle')),
-      missing.length > 0 && h('ul', { class: 'need-list' }, missing.map((m) => h('li', null, m))),
-      (ai.articles || []).length > 0 && h('h3', null, t(outcome && outcome !== 'violations' ? 'ai.normsTitle' : 'ai.articlesTitle')),
-      (ai.articles || []).length > 0 && h('ul', { class: 'art-list' }, (ai.articles || []).map((a) => h('li', { class: 'art-card' },
-        h('b', null, a.article),
-        h('span', { class: 'muted small' }, a.act_name),
-        h('p', null, a.violation_reason),
-        adiletLink(a.adilet_url, t('ai.openAdilet'))))),
-      h('div', { class: 'btn-row' },
-        copyBtnPrimary(withAiMark(srv.output), t('ai.copyAll')),
-        h('button', { class: 'btn', type: 'button', onclick: () => downloadText(withAiMark(srv.output), t('file.ai')) }, t('ai.downloadAll'))),
-      h('p', { class: 'muted small' }, t('ai.model', { model: (srv.models && srv.models.length ? srv.models.join(' → ') : srv.model) || 'Gemini' }))),
-    ai.draft_document ? h('article', { class: 'card' },
-      h('h2', null, t(draftTitleKey(d.target))),
-      h('p', { class: 'muted small' }, t('res.fillNote')),
-      h('pre', { class: 'draft', id: 'draft' }, ai.draft_document),
-      draftDisclaimer(),
-      h('div', { class: 'btn-row' },
-        copyBtnPrimary(ai.draft_document),
-        h('button', { class: 'btn', type: 'button', onclick: () => downloadText(ai.draft_document, draftFile) }, t('btn.download')),
-        h('button', { class: 'btn ghost', type: 'button', onclick: resetLawyer }, t('btn.newAnalysis'))))
-      : h('article', { class: 'card advice-card' },
-        h('h2', null, t('ai.adviceTitle')),
-        h('p', null, t(outcome === 'clean' ? 'ai.noDraft.clean' : 'ai.noDraft.insufficient')),
-        h('div', { class: 'btn-row' }, h('button', { class: 'btn ghost', type: 'button', onclick: resetLawyer }, t('btn.newAnalysis')))),
-  ];
+  const arts = ai.articles || [];
+  const proc = arts.filter((a) => a.kind !== 'profile'), prof = arts.filter((a) => a.kind === 'profile');
+  const brushoff = matrix.some((m) => ['formal', 'ignored', 'substituted'].includes(m.verdict));
+  const title = outcome === 'violations' ? (brushoff ? 'ai.title.brushoff' : 'ai.analysisTitle.violations') : 'ai.analysisTitle.' + outcome;
+  const icon = { clean: '✅ ', violations: '⚠️ ', insufficient: '🧩 ' }[outcome];
+  const verdict = h('article', { class: 'card ai-card ai-verdict oc-' + outcome },
+    h('h2', null, icon, t(title)),
+    h('p', { class: 'ai-mark' }, t('ai.mark')),
+    ai.subject && h('p', { class: 'muted small ai-subject' }, h('b', null, t('ai.subject'), ': '), ai.subject),
+    outcome === 'insufficient' && missing.length > 0 && [h('h3', null, t('ai.needTitle')), needBlock(missing)],
+    matrix.length > 0 && outcome !== 'clean' && [h('h3', null, t('ai.matrixTitle')), demandMatrix(matrix)],
+    h('h3', null, t(outcome === 'violations' ? 'ai.essenceTitle' : outcome === 'clean' ? 'ai.groundsTitle' : 'ai.analysisTitle')),
+    h('div', { class: 'ai-text' }, richText(ai.analysis)),
+    outcome !== 'insufficient' && missing.length > 0 && [h('h3', null, t('ai.needTitle')), needBlock(missing)],
+    matrix.length > 0 && outcome === 'clean' && h('details', { class: 'ai-checks' }, h('summary', null, t('ai.matrixTitle'), ` (${matrix.length})`), demandMatrix(matrix)),
+    proc.length > 0 && [h('h3', null, t(outcome === 'violations' ? 'ai.articlesTitle' : 'ai.normsTitle')), normCards(proc)],
+    prof.length > 0 && [h('h3', null, t('ai.profileTitle')), normCards(prof)]);
+  const meta = h('article', { class: 'card ai-card ai-run' },
+    h('h2', null, '🧪 ', t('ai.runTitle')),
+    h('p', { class: 'muted small' }, t('ai.scenario.' + (srv.scenario || 'both'))),
+    checksBlock(ai),
+    (c.category || c.branch || c.adilet_section) && h('dl', { class: 'ai-class' },
+      h('dt', null, t('ai.category')), h('dd', null, c.category || '—'),
+      h('dt', null, t('ai.branch')), h('dd', null, c.branch || '—'),
+      h('dt', null, t('ai.section')), h('dd', null, c.adilet_section || '—')),
+    h('div', { class: 'btn-row' },
+      copyBtnPrimary(withAiMark(srv.output), t('ai.copyAll')),
+      h('button', { class: 'btn', type: 'button', onclick: () => downloadText(withAiMark(srv.output), t('file.ai')) }, t('ai.downloadAll'))),
+    h('p', { class: 'muted small' }, engineLine(srv)));
+  const tail = ai.draft_document ? h('article', { class: 'card' },
+    h('h2', null, t(draftTitleKey(d.target))),
+    h('p', { class: 'muted small' }, t('res.fillNote')),
+    h('pre', { class: 'draft', id: 'draft' }, ai.draft_document),
+    draftDisclaimer(),
+    h('div', { class: 'btn-row' },
+      copyBtnPrimary(ai.draft_document),
+      h('button', { class: 'btn', type: 'button', onclick: () => downloadText(ai.draft_document, draftFile) }, t('btn.download')),
+      h('button', { class: 'btn ghost', type: 'button', onclick: resetLawyer }, t('btn.newAnalysis'))))
+    : h('article', { class: 'card advice-card' },
+      h('h2', null, t('ai.adviceTitle')),
+      h('p', null, t(outcome === 'clean' ? 'ai.noDraft.clean' : 'ai.noDraft.insufficient')),
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn ghost', type: 'button', onclick: resetLawyer }, t('btn.newAnalysis'))));
+  return [verdict, tail, meta];
 }
 
 /* «Support» after a result: a small plaque with the glowing button, leading to #support. */

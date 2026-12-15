@@ -1382,3 +1382,31 @@ html[data-ui="modern"] #view-me > .me-nav-card, html[data-ui="modern"] #view-me 
 }
 /* the classic look on a wide screen: the strip already has the glowing «Support» tab — no second one in the header */
 @media (min-width: 721px) { html[data-ui="classic"] .top-donate { display:none; } }
+
+/* Khalen AI analyzer: outcome-driven layout, interactive matrix, norm cards linking to the highlighted Adilet paragraph */
+.ai-verdict.oc-clean { border-color:var(--after-line); }
+.ai-verdict.oc-violations { border-color:var(--before-line); }
+.ai-verdict.oc-insufficient { border-color:var(--warn-line); }
+.ai-subject { margin:6px 0 0; }
+.mx-filter { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 4px; }
+.mx-chip { border:1px solid var(--line); background:var(--field); color:var(--fg); border-radius:999px; padding:4px 12px; font:inherit; font-size:13px; cursor:pointer; }
+.mx-chip.on { border-color:var(--link); box-shadow:0 0 0 1px var(--link) inset; font-weight:600; }
+.mx-list { list-style:decimal; }
+.mx-row summary { cursor:pointer; list-style:none; display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+.mx-row summary::-webkit-details-marker { display:none; }
+.mx-row summary .pill { flex:none; }
+.mx-demand { overflow-wrap:anywhere; }
+.mx-formal { border-left:3px solid var(--warn-line); padding-left:8px; }
+.mx-ignored, .mx-substituted { border-left:3px solid var(--before-line); padding-left:8px; }
+.mx-answered { border-left:3px solid var(--after-line); padding-left:8px; }
+a.norm-card { color:inherit; text-decoration:none; transition:border-color .15s, transform .15s; }
+a.norm-card:hover, a.norm-card:focus-visible { border-color:var(--link); transform:translateY(-1px); }
+a.norm-card.k-profile { border-style:dashed; }
+.norm-head { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+.norm-why { overflow-wrap:anywhere; }
+.norm-go { color:var(--link); font-size:13px; text-decoration:underline; text-underline-offset:2px; }
+.norm-link { color:var(--link); text-decoration:underline dotted; text-underline-offset:2px; white-space:nowrap; }
+.norm-link:hover { text-decoration-style:solid; }
+.need-actions li { display:flex; gap:8px; align-items:baseline; justify-content:space-between; flex-wrap:wrap; }
+.ai-checks { margin:10px 0 0; }
+.ai-checks > summary { cursor:pointer; font-weight:600; }

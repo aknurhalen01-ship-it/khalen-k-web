@@ -82,6 +82,11 @@ _APPC_RX = re.compile(r"АППК|ӘРПК|процедурно-процессу�
 # a document of the Adilet database: /rus|kaz|eng/docs/<one letter + 9–10 digits [+ «_»]>, e.g. K2000000350,
 # Z1500000401, V2000021498, Z010000148_ — nothing else (no query, no fragment, no other host)
 _ADILET_DOC_RX = re.compile(r"^/(rus|kaz|eng)/docs/([A-Z][0-9]{9,10}_?)/?$")
+# the only fragment kept: an article / sub-point anchor of the Adilet page, optionally with a Text Fragment highlight
+# (#z123:~:text=<percent-encoded phrase>, built by sync_codes) — plain characters only, nothing executable
+_FRAGMENT_RX = re.compile(r"^[A-Za-z0-9_\-]{1,40}(?::~:text=[A-Za-z0-9%._~\-]{1,900})?$")
+# a structured link marker inside a generated text: [label](url)
+LINK_RX = re.compile(r"\[([^\[\]\n]{1,120})\]\((https?://[^\s()]{1,1500})\)")
 _URL_LANG = {"ru": "rus", "kk": "kaz", "en": "rus"}       # most acts other than the APPC have no English text
 
 
@@ -102,18 +107,48 @@ def adilet_url(url: str, act_name: str, lang: str) -> str:
     """The only links that reach the user: APPC -> the canonical URL in the user's language; another act ->
     its adilet.zan.kz document URL if it is well-formed, else an adilet.zan.kz full-text search for the act."""
     url, act_name = (url or "").strip(), (act_name or "").strip()
-    if _APPC_RX.search(act_name) or "K2000000350" in url:
-        return APPC_URL.get(lang, ADILET_RU)
     try:
         u = urlsplit(url)
         ok = (u.scheme in ("https", "http") and u.hostname == "adilet.zan.kz" and u.port is None
-              and not u.username and not u.password and not u.query and not u.fragment)
+              and not u.username and not u.password and not u.query
+              and (not u.fragment or bool(_FRAGMENT_RX.match(u.fragment))))
         m = _ADILET_DOC_RX.match(u.path) if ok else None
     except ValueError:
         m = None
+    frag = f"#{u.fragment}" if m and u.fragment else ""
+    if _APPC_RX.search(act_name) or "K2000000350" in url:
+        # the APPC: its canonical page; an exact article / highlighted paragraph of it is kept
+        return f"https://adilet.zan.kz/{m.group(1)}/docs/K2000000350{frag}" if m and m.group(2) == "K2000000350" and frag \
+            else APPC_URL.get(lang, ADILET_RU)
     if m:
-        return f"https://adilet.zan.kz/{m.group(1)}/docs/{m.group(2)}"
+        return f"https://adilet.zan.kz/{m.group(1)}/docs/{m.group(2)}{frag}"
     return adilet_search(act_name, lang)
+
+
+def protect_links(text: str) -> tuple[str, list]:
+    """[label](url) markers -> ⟦n⟧ placeholders, so the Zero-PII pass cannot mangle a URL."""
+    links = []
+
+    def keep(m):
+        links.append((m.group(1), m.group(2)))
+        return f"⟦{len(links) - 1}⟧"
+    return LINK_RX.sub(keep, text or ""), links
+
+
+def restore_links(text: str, links: list, lang: str, clean=lambda s: s) -> str:
+    """⟦n⟧ -> [label](validated adilet.zan.kz url); the label passes the shredder too."""
+    def back(m):
+        i = int(m.group(1))
+        if i >= len(links):
+            return ""
+        label = clean(links[i][0]).replace("[", "(").replace("]", ")")
+        return f"[{label}]({adilet_url(links[i][1], label, lang)})"
+    return re.sub(r"⟦(\d{1,3})⟧", back, text)
+
+
+def plain_links(text: str) -> str:
+    """[label](url) -> label: the plain text keeps the words, the URLs are listed under the norms."""
+    return LINK_RX.sub(r"\1", text or "")
 
 
 # ---------------------------------------------------------------- the result vocabulary (shared with the Gemini schema)
@@ -183,6 +218,11 @@ def outcome(checks: list[dict], matrix: list[dict], missing: list | None = None)
     return "clean"
 
 
+def _analysis_text(raw, lang: str, c) -> str:
+    text, links = protect_links(_s(raw, 20000))
+    return restore_links(strip_service(c(text)), links, lang, lambda v: c(v, 300))
+
+
 def finalize(obj: dict, lang: str, clean=lambda s: s) -> dict:
     """The model's JSON -> what the client sees and the archive keeps. EVERY string passes the server's
     Zero-PII shredder (`clean`) first; then links are validated, foreign / criminal-code articles dropped, the
@@ -199,7 +239,8 @@ def finalize(obj: dict, lang: str, clean=lambda s: s) -> dict:
         if not (art and why) or _foreign(act) or _criminal(act):
             continue
         articles.append({"act_name": act, "article": art, "violation_reason": why,
-                         "adilet_url": adilet_url(_s(a.get("adilet_url"), 500), act, lang)})
+                         "adilet_url": adilet_url(_s(a.get("adilet_url"), 1500), act, lang),
+                         "kind": a.get("kind") if a.get("kind") in ("procedure", "profile") else "procedure"})
     got = {}
     for x in obj.get("checks") or []:
         if isinstance(x, dict) and x.get("check") in CHECKS and x["check"] not in got:
@@ -223,7 +264,7 @@ def finalize(obj: dict, lang: str, clean=lambda s: s) -> dict:
         "demand_matrix": matrix[:30],
         "checks": checks,
         "classification": {k: c(cls.get(k), 500) for k in ("category", "branch", "adilet_section")},
-        "analysis": strip_service(c(obj.get("analysis"))),
+        "analysis": _analysis_text(obj.get("analysis"), lang, c),
         "articles": articles[:12],
         "draft_document": draft,
         "missing": missing,
@@ -232,17 +273,17 @@ def finalize(obj: dict, lang: str, clean=lambda s: s) -> dict:
 
 
 NO_DRAFT = {   # the honest recommendation instead of a forced complaint
-    "ru": {"clean": "Формальных оснований для отмены ответа по АППК РК нет: орган ответил по существу, сроки и форма соблюдены. "
+    "ru": {"clean": "Оснований для жалобы по АППК РК нет: орган решил вопрос по существу и уложился в сроки. "
                     "Жалоба в текущем виде с высокой вероятностью приведёт к отказу, поэтому проект жалобы не составлялся. "
                     "Если вы не согласны с самим решением по существу, это спор о его законности: опишите, с чем именно не согласны.",
            "insufficient": "Проект жалобы не составлялся: без недостающих фактов вывод о нарушении был бы догадкой. Добавьте их и "
                            "повторите анализ."},
-    "kk": {"clean": "ҚР ӘРПК бойынша жауапты жоюға формальды негіз жоқ: орган мәні бойынша жауап берді, мерзімдер мен нысан "
-                    "сақталған. Қазіргі түрдегі шағым бас тартуға әкелуі ықтимал, сондықтан шағым жобасы жасалмады.",
+    "kk": {"clean": "ҚР ӘРПК бойынша шағымға негіз жоқ: орган мәселені мәні бойынша шешіп, мерзімде "
+                    "жауап берді. Қазіргі түрдегі шағым бас тартуға әкелуі ықтимал, сондықтан шағым жобасы жасалмады.",
            "insufficient": "Шағым жобасы жасалмады: жетіспейтін деректерсіз бұзушылық туралы қорытынды болжам болар еді. "
                            "Оларды қосып, талдауды қайталаңыз."},
-    "en": {"clean": "There are no formal grounds under the APPC to set the response aside: the body answered on the merits, "
-                    "time limits and form were met. A complaint as it stands would very likely be refused, so no draft was made.",
+    "en": {"clean": "There are no grounds for an APPC complaint: the body decided the matter on the merits, "
+                    "within the time limits. A complaint as it stands would very likely be refused, so no draft was made.",
            "insufficient": "No draft complaint was made: without the missing facts a finding of a violation would be a guess. "
                            "Add them and run the analysis again."},
 }
@@ -253,7 +294,7 @@ HEADINGS = {
            "section": "Раздел", "analysis": "ПРАВОВОЙ РАЗБОР", "articles": "НАРУШЕННЫЕ НОРМЫ",
            "complaint": "ПРОЕКТ ЖАЛОБЫ (eOtinish)", "smas": "ПРОЕКТ АДМИНИСТРАТИВНОГО ИСКА (СМАС)",
            "application": "ПРОЕКТ ОБРАЩЕНИЯ В ГОСОРГАН (eOtinish)", "answer": "ответ",
-           "violations": "СУТЬ ВЫЯВЛЕННЫХ НАРУШЕНИЙ", "clean": "ПРАВОВАЯ ОЦЕНКА: ПРИЗНАКОВ ОТПИСКИ НЕ ВЫЯВЛЕНО",
+           "violations": "СУТЬ ВЫЯВЛЕННЫХ НАРУШЕНИЙ", "clean": "ПРАВОВАЯ ОЦЕНКА: ВОПРОС РАССМОТРЕН ПО СУЩЕСТВУ",
            "insufficient": "НЕДОСТАТОЧНО ДАННЫХ / ПРОЦЕССУАЛЬНЫЕ РИСКИ", "norms": "ПРИМЕНИМЫЕ НОРМЫ",
            "advice": "РЕКОМЕНДАЦИЯ", "need": "Для точного вывода укажите"},
     "kk": {"subject": "ДАУДЫҢ МӘНІ", "run": "ЖИ ТЕКСЕРУЛЕРІ", "matrix": "ТАЛАПТАР ЖӘНЕ ЖАУАП",
@@ -261,7 +302,7 @@ HEADINGS = {
            "section": "Бөлім", "analysis": "ҚҰҚЫҚТЫҚ ТАЛДАУ", "articles": "БҰЗЫЛҒАН НОРМАЛАР",
            "complaint": "ШАҒЫМ ЖОБАСЫ (eOtinish)", "smas": "ӘКІМШІЛІК ТАЛАП АРЫЗ ЖОБАСЫ (МАӘС)",
            "application": "МЕМЛЕКЕТТІК ОРГАНҒА ӨТІНІШ ЖОБАСЫ (eOtinish)", "answer": "жауап",
-           "violations": "АНЫҚТАЛҒАН БҰЗУШЫЛЫҚТАРДЫҢ МӘНІ", "clean": "ҚҰҚЫҚТЫҚ БАҒА: ФОРМАЛЬДЫ ЖАУАП БЕЛГІЛЕРІ АНЫҚТАЛМАДЫ",
+           "violations": "АНЫҚТАЛҒАН БҰЗУШЫЛЫҚТАРДЫҢ МӘНІ", "clean": "ҚҰҚЫҚТЫҚ БАҒА: МӘСЕЛЕ МӘНІ БОЙЫНША ҚАРАЛДЫ",
            "insufficient": "ДЕРЕКТЕР ЖЕТКІЛІКСІЗ / РӘСІМДІК ТӘУЕКЕЛДЕР", "norms": "ҚОЛДАНЫЛАТЫН НОРМАЛАР",
            "advice": "ҰСЫНЫМ", "need": "Нақты қорытынды үшін көрсетіңіз"},
     "en": {"subject": "SUBJECT OF THE DISPUTE", "run": "AI RUN AND CHECKS", "matrix": "DEMANDS AND THE RESPONSE",
@@ -269,21 +310,21 @@ HEADINGS = {
            "section": "Section", "analysis": "LEGAL ANALYSIS", "articles": "VIOLATED PROVISIONS",
            "complaint": "DRAFT COMPLAINT (eOtinish)", "smas": "DRAFT ADMINISTRATIVE CLAIM (SIAC)",
            "application": "DRAFT APPLICATION TO A STATE BODY (eOtinish)", "answer": "response",
-           "violations": "THE VIOLATIONS FOUND", "clean": "LEGAL ASSESSMENT: NO SIGNS OF A BRUSH-OFF",
+           "violations": "THE VIOLATIONS FOUND", "clean": "LEGAL ASSESSMENT: DECIDED ON THE MERITS",
            "insufficient": "INSUFFICIENT DATA / PROCEDURAL RISKS", "norms": "APPLICABLE PROVISIONS",
            "advice": "RECOMMENDATION", "need": "For a precise conclusion, provide"},
 }
 CHECK_LABELS = {
     "ru": {"competence": "Компетенция органа и полномочия подписанта", "deadlines": "Сроки и процедура (ст. 76 АППК РК)",
-           "hearing": "Право на заслушивание (ст. 73 АППК РК)", "act_requisites": "Реквизиты и мотивировка акта (ст. 79–80 АППК РК)",
+           "hearing": "Право на заслушивание (ст. 73 АППК РК)", "act_requisites": "Решение по существу или скрытая отписка (ст. 10, 72, 79 АППК РК)",
            "jurisdiction": "Подсудность и подведомственность", "pretrial": "Досудебный порядок (ст. 91 АППК РК)",
            "wording_risk": "Риски и корректность формулировок"},
     "kk": {"competence": "Органның құзыреті және қол қоюшының өкілеттігі", "deadlines": "Мерзімдер мен рәсім (ӘРПК 76-бап)",
-           "hearing": "Тыңдалу құқығы (ӘРПК 73-бап)", "act_requisites": "Актінің деректемелері мен уәжі (ӘРПК 79–80-баптар)",
+           "hearing": "Тыңдалу құқығы (ӘРПК 73-бап)", "act_requisites": "Мәні бойынша шешім немесе жасырын формальды жауап (ӘРПК 10, 72, 79-баптар)",
            "jurisdiction": "Соттылық және ведомстволық бағыныстылық", "pretrial": "Сотқа дейінгі тәртіп (ӘРПК 91-бап)",
            "wording_risk": "Тәуекелдер және тұжырымдардың дұрыстығы"},
     "en": {"competence": "Competence of the body and the signer's authority", "deadlines": "Time limits and procedure (Art. 76 APPC)",
-           "hearing": "Right to be heard (Art. 73 APPC)", "act_requisites": "Requisites and reasoning of the act (Art. 79–80 APPC)",
+           "hearing": "Right to be heard (Art. 73 APPC)", "act_requisites": "Decision on the merits or a hidden brush-off (Art. 10, 72, 79 APPC)",
            "jurisdiction": "Jurisdiction and competence of the court / body", "pretrial": "Pre-trial procedure (Art. 91 APPC)",
            "wording_risk": "Risks and correctness of the wording"},
 }
@@ -296,11 +337,11 @@ STATUS_LABELS = {
            "insufficient_data": "insufficient data", "not_checked": "not checked by the AI"},
 }
 VERDICT_LABELS = {
-    "ru": {"answered": "ответил по существу", "formal": "формальная отписка", "ignored": "проигнорировано",
+    "ru": {"answered": "решено по существу", "formal": "скрытая отписка", "ignored": "проигнорировано",
            "substituted": "подмена предмета", "not_applicable": "ответа нет"},
-    "kk": {"answered": "мәні бойынша жауап берді", "formal": "формальды жауап", "ignored": "елеусіз қалды",
+    "kk": {"answered": "мәні бойынша шешілді", "formal": "жасырын формальды жауап", "ignored": "елеусіз қалды",
            "substituted": "мәні ауыстырылды", "not_applicable": "жауап жоқ"},
-    "en": {"answered": "answered on the merits", "formal": "formal brush-off", "ignored": "ignored",
+    "en": {"answered": "decided on the merits", "formal": "hidden brush-off", "ignored": "ignored",
            "substituted": "subject substituted", "not_applicable": "no response yet"},
 }
 
@@ -320,7 +361,7 @@ def render_text(final: dict, lang: str, target: str) -> str:
         for i, m in enumerate(final["demand_matrix"], 1):
             lines.append(f"{i}. {m['demand']} — {vl[m['verdict']]}" + (f" ({h['answer']}: {m['response']})" if m["response"] else ""))
     lines += ["", h["cls"], f"{h['category']}: {c['category'] or '—'}", f"{h['branch']}: {c['branch'] or '—'}",
-              f"{h['section']}: {c['adilet_section'] or '—'}", "", h.get(oc, h["analysis"]), final["analysis"]]
+              f"{h['section']}: {c['adilet_section'] or '—'}", "", h.get(oc, h["analysis"]), plain_links(final["analysis"])]
     if final.get("missing"):
         lines += ["", h["need"] + ":"] + [f"— {m}" for m in final["missing"]]
     if final["articles"]:

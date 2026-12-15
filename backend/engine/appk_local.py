@@ -12,15 +12,22 @@ Pipeline (the SSE steps stay real):
              lemmas (instead of TF-IDF over stems); the APPC violation graph of pilot_appk.analyze (art. 76 term on
              the RK working-day calendar, 12 violation nodes) -> the 7 checks, the articles, the analysis, and the
              Clause Graph draft (complaint / SMAS claim) or a first application.
+Substance over paper (V3.1): a demand counts as answered only if the matched paragraph carries an ACT on the
+applicant's facts (engine/substance.py: actions + concrete markers + the «decided» vs «brush-off» centroids);
+letterhead, signature and the art. 80 appeal clause give no credit. A well-formatted retelling of norms is a hidden
+brush-off («formal»: art. 10, 72, 79). Norms come from codes_rk.db with adilet.zan.kz Text Fragment links
+(#anchor:~:text=…), and the analysis carries [label](url) link markers (legal_output protects them).
 Without the model files it still works on TF-IDF (pilot_appk.check_demands): model «local-tfidf».
 Scope: conservative — only an obvious criminal-procedure matter is «out_of_scope» (area «criminal»)."""
 import asyncio
 import datetime as dt
+import functools
 import re
+import sqlite3
 
 import legal_output as lo
 import pilot_appk as ap
-from engine import embedder
+from engine import embedder, substance
 from engine.text import lemmas
 
 APPC = "Административный процедурно-процессуальный кодекс Республики Казахстан"
@@ -112,7 +119,7 @@ def demand_matrix(application: str, response: str, demands: list[str], paras: li
     if not demands or not paras:
         return []
     if not embedder.available():
-        return ap.check_demands(application, response)
+        return _tfidf_matrix(application, response, paras)
     vecs = embedder.embed(demands + paras)
     sem = vecs[:len(demands)] @ vecs[len(demands):].T
     bm = ap.BM25([lemmas(p) for p in paras])
@@ -122,13 +129,37 @@ def demand_matrix(application: str, response: str, demands: list[str], paras: li
         top = max(bms) or 1.0
         comb = [W_SEM * min(1.0, max(0.0, (float(sem[i][j]) - SEM_LO) / (SEM_HI - SEM_LO)))
                 + W_LEX * (b / top) * min(1.0, top / 4) for j, b in enumerate(bms)]
-        j = max(range(len(paras)), key=lambda k: comb[k])
+        order = sorted(range(len(paras)), key=lambda k: -comb[k])
+        j = order[0]
         s = comb[j]
         status = "ok" if s >= OK_AT else ("partial" if s >= PARTIAL_AT else "ignored")
-        if status == "ok" and _is_bare_refusal(paras[j]):
-            status = "partial"                     # a refusal with no legal reasoning is a brush-off, not an answer
-        out.append({"req": d, "status": status, "score": round(s, 3), "sem": round(float(sem[i][j]), 3),
+        why = "weak" if status == "partial" else ""
+        if status == "ok":
+            status, why, j = _substance(paras, [k for k in order[:3] if comb[k] >= PARTIAL_AT] or [j])
+        out.append({"req": d, "status": status, "why": why, "score": round(s, 3), "sem": round(float(sem[i][j]), 3),
                     "match": paras[j][:240] if status != "ignored" else ""})
+    return out
+
+
+def _substance(paras: list[str], idx: list[int]) -> tuple[str, str, int]:
+    """Among the paragraphs that speak about the demand: one with an ACT on the facts -> answered; a bare refusal or
+    a retelling of norms / «к сведению» / «разъясняем порядок» -> a hidden brush-off (status «partial» = «formal»)."""
+    for k in idx:
+        if not _is_bare_refusal(paras[k]) and substance.assess(paras[k])["substantive"]:
+            return "ok", "", k
+    return "partial", ("refusal" if _is_bare_refusal(paras[idx[0]]) else "boilerplate"), idx[0]
+
+
+def _tfidf_matrix(application: str, response: str, paras: list[str]) -> list[dict]:
+    """No model: the TF-IDF matrix of pilot_appk, with the same substance pass (lexical only)."""
+    out = []
+    for m in ap.check_demands(application, response):
+        m = {**m, "why": "weak" if m["status"] == "partial" else ""}
+        if m["status"] == "ok":
+            k = next((i for i, p in enumerate(paras) if m.get("match") and m["match"][:60] in p), None)
+            if k is not None:
+                m["status"], m["why"], _ = _substance(paras, [k])
+        out.append(m)
     return out
 
 
@@ -137,9 +168,36 @@ def _is_bare_refusal(para: str) -> bool:
 
 
 _VERDICT = {"ok": "answered", "partial": "formal", "ignored": "ignored"}
+V = ap.V
 
 
-def _checks(an: dict, x: dict, target: str, lang: str) -> list[dict]:
+def _sharpen(an: dict, matrix: list[dict], x: dict, lang: str) -> None:
+    """Substance over paper: demands closed by a retelling of norms become a hidden brush-off (art. 10, 72, 79)."""
+    found, notes = an["found"], an["notes"]
+    formal = [m for m in matrix if m["status"] == "partial"]
+    if formal:
+        if "partial" in found:
+            found.remove("partial")
+            notes.pop("partial", None)
+        refusal = sum(1 for m in formal if m.get("why") == "refusal")
+        found.insert(0, "brushoff")
+        notes["brushoff"] = L(
+            lang, f"Без решения по существу закрыто требований: {len(formal)} из {len(matrix)}. "
+                  + ("Орган пересказал общие нормы, «принял к сведению» или разъяснил порядок, но не совершил действий и не "
+                     "дал предметного мотивированного ответа по вашим фактам" if refusal < len(formal) else
+                     "Отказ дан без исследования ваших фактов и без правового обоснования")
+                  + ". Оформление бланка и разъяснение порядка обжалования этого не меняют: нарушены принципы "
+                    "всестороннего, полного и объективного исследования обстоятельств (ст. 10, 72 АППК РК) и требование "
+                    "законности и обоснованности акта (ст. 79).",
+            f"Мәні бойынша шешілмей жабылған талаптар: {len(matrix)}-тен {len(formal)}. Орган жалпы нормаларды қайталап, "
+            "«назарға алып» немесе тәртіпті түсіндіріп, сіздің деректеріңіз бойынша нақты әрекет жасамаған және уәжді жауап "
+            "бермеген. Бланктің ресімделуі мен шағымдану тәртібін түсіндіру мұны өзгертпейді: мән-жайларды жан-жақты, толық "
+            "және объективті зерттеу қағидаттары (ӘРПК 10, 72-баптар) және актінің заңдылығы мен негізділігі (79-бап) бұзылған.")
+    elif not matrix and x["paragraphs"] and substance.boilerplate_only(x["paragraphs"]):
+        an["boiler_only"] = True
+
+
+def _checks(an: dict, x: dict, target: str, lang: str, dm: list | None = None) -> list[dict]:
     found, notes, sig = an["found"], an["notes"], x["signals"]
     facts = x["facts"]
 
@@ -183,18 +241,36 @@ def _checks(an: dict, x: dict, target: str, lang: str) -> list[dict]:
     else:
         res.append(item("hearing", "not_applicable", L(lang, "Отказа в ответе не выявлено — заслушивание по ст. 73 не требовалось.",
                                                        "Жауапта бас тарту анықталмады — 73-бап бойынша тыңдау талап етілмеген.")))
-    viol = [c for c in ("letter", "no_reason", "ignored") if c in found]
-    risk = [c for c in ("no_appeal", "partial", "formal") if c in found]
+    # «решение по существу» — the only thing that counts; the letterhead and the appeal clause give no credit
+    dm = dm or []
+    viol = [c for c in ("brushoff", "ignored", "letter", "no_reason") if c in found]
+    risk = [c for c in ("partial", "formal", "no_appeal") if c in found]
+    answered = [m for m in dm if m.get("verdict") == "answered"]
     if viol:
         res.append(item("act_requisites", "violation", note(*viol, *risk)))
+    elif facts.get("no_answer"):
+        res.append(item("act_requisites", "not_applicable", L(lang, "Ответа нет — оценивать по существу нечего.",
+                                                              "Жауап жоқ — мәні бойынша бағалайтын ештеңе жоқ.")))
+    elif an.get("boiler_only"):
+        res.append(item("act_requisites", "risk", L(
+            lang, "Ответ состоит из пересказа общих норм без единого действия по вашим фактам — признак скрытой отписки "
+                  "(ст. 10, 72, 79 АППК РК). Приложите текст обращения, чтобы сверить каждое требование.",
+            "Жауап сіздің деректеріңіз бойынша бірде-бір әрекетсіз жалпы нормаларды қайталаудан тұрады — жасырын "
+            "формальды жауап белгісі (ӘРПК 10, 72, 79-баптар). Әр талапты салыстыру үшін жолданым мәтінін қосыңыз.")))
     elif risk:
         res.append(item("act_requisites", "risk", note(*risk)))
-    elif facts.get("no_answer"):
-        res.append(item("act_requisites", "not_applicable", L(lang, "Ответа нет — реквизиты акта оценить нельзя.",
-                                                              "Жауап жоқ — актінің деректемелерін бағалау мүмкін емес.")))
+    elif dm and len(answered) == len(dm):
+        res.append(item("act_requisites", "ok", L(
+            lang, f"Вопрос решён по существу: по каждому требованию ({len(dm)} из {len(dm)}) в ответе есть конкретное действие, "
+                  "решение или предметный мотивированный ответ по фактам (ст. 72, 79 АППК РК).",
+            f"Мәселе мәні бойынша шешілген: әр талап бойынша ({len(dm)}-тен {len(dm)}) жауапта нақты әрекет, шешім немесе "
+            "деректер бойынша уәжді жауап бар (ӘРПК 72, 79-баптар).")))
     else:
-        res.append(item("act_requisites", "ok", L(lang, "Явных нарушений формы и мотивировки (ст. 79–80) не найдено.",
-                                                  "Нысан мен уәждің (79–80-баптар) айқын бұзушылықтары табылмады.")))
+        res.append(item("act_requisites", "insufficient_data", L(
+            lang, "Без текста обращения нельзя проверить, решён ли вопрос по существу. Шапка бланка, подпись и разъяснение "
+                  "порядка обжалования о законности ответа ничего не говорят.",
+            "Жолданым мәтінінсіз мәселенің мәні бойынша шешілгенін тексеру мүмкін емес. Бланк, қолтаңба және шағымдану "
+            "тәртібін түсіндіру жауаптың заңдылығы туралы ештеңе айтпайды.")))
     if target == "smas":
         res.append(item("jurisdiction", "insufficient_data", L(
             lang, "Иск подаётся в специализированный межрайонный административный суд (ст. 102) — проверьте суд по месту "
@@ -216,19 +292,112 @@ def _checks(an: dict, x: dict, target: str, lang: str) -> list[dict]:
     return res
 
 
-def _articles(an: dict, lang: str) -> list[dict]:
+# ---------------------------------------------------------------- norms: codes_rk.db + adilet.zan.kz Text Fragment links
+FULL = {"gk": ("Гражданский кодекс Республики Казахстан", "Қазақстан Республикасының Азаматтық кодексі"),
+        "koap": ("Кодекс Республики Казахстан об административных правонарушениях",
+                 "Әкімшілік құқық бұзушылық туралы Қазақстан Республикасының кодексі"),
+        "tk": ("Трудовой кодекс Республики Казахстан", "Қазақстан Республикасының Еңбек кодексі"),
+        "kobs": ("Кодекс Республики Казахстан о браке (супружестве) и семье",
+                 "Неке (ерлі-зайыптылық) және отбасы туралы Қазақстан Республикасының кодексі")}
+SHORT = {"appk": ("АППК РК", "ҚР ӘРПК"), "gk": ("ГК РК", "ҚР АК"), "koap": ("КоАП РК", "ҚР ӘҚБтК"), "tk": ("ТК РК", "ҚР ЕК"),
+         "kobs": ("КоБС РК", "ҚР НОК")}
+PROFILE_CODES = ("gk", "koap", "tk", "kobs")     # the criminal code stays out: an APPC dispute is not an accusation
+NORM_RANK = 0.70                                 # hybrid rank score: below this a «profile norm» is a guess
+_CITED = {"appk": r"АППК|процедурно-процессуальн|ӘРПК", "tk": r"трудов\w*\s+кодекс|\bТК\s+РК|еңбек кодекс",
+          "gk": r"гражданск\w*\s+кодекс|\bГК\s+РК|азаматтық кодекс", "koap": r"КоАП|об административных правонарушениях",
+          "kobs": r"о браке|КоБС|неке", "law": r"\bзакон\w*\s+(РК|Республики)|\bзаң\w*"}
+
+
+def _mk(label: str, url: str) -> str:
+    """A structured link marker inside the analysis: [label](url) — legal_output keeps it through the Zero-PII pass,
+    validates the URL (adilet.zan.kz only) and the client renders it as a link to the highlighted paragraph."""
+    return f"[{label}]({url})" if url else label
+
+
+@functools.lru_cache(maxsize=512)
+def unit_link(code: str, num, lang: str, hint: str = "") -> str:
+    """The adilet.zan.kz link of the article's sub-point that fits `hint` best, with the Text Fragment highlight
+    (#anchor:~:text=…) built by sync_codes; the article URL as a fallback; "" without codes_rk.db."""
+    import pilot_engine as pe
+    if not pe.db_ready():
+        return ""
+    con = pe._db()
+    try:
+        rows = con.execute(
+            "SELECT u.url, u.text, a.url FROM units u JOIN articles a ON a.id = u.article_id WHERE a.code = ? AND a.lang = ? "
+            "AND a.num = ? AND a.is_repealed = 0 AND u.is_repealed = 0 ORDER BY u.seq LIMIT 40",
+            (code, "kaz" if _l(lang) == "kz" else "rus", str(num))).fetchall()
+    except sqlite3.Error:
+        return ""
+    finally:
+        con.close()
+    if not rows:
+        return ""
+    want = set(lemmas(hint)) if hint else set()
+    best = max(rows, key=lambda r: len(want & set(lemmas((r[1] or "")[:400])))) if want else rows[0]
+    return best[0] or best[2] or ""
+
+
+def _appk_refs(nums, lang: str, hint: str) -> str:
+    return " · ".join(_mk(L(lang, f"ст. {n} АППК РК", f"ӘРПК {n}-бап"), unit_link("appk", n, lang, hint)) for n in nums)
+
+
+def profile_norms(x: dict, lang: str, k: int = 2) -> list[dict]:
+    """The norms of the dispute itself (ГК / КоАП / ТК / КоБС) for the applicant's demands: hybrid search over
+    codes_rk.db (FTS5 top-60 -> rubert-tiny2 rerank); only confident hits (rank ≥ NORM_RANK + a shared title word)."""
+    q = " ".join(x["demands"][:4]) or (x["facts"].get("application") or "")[:700]
+    if not q.strip():
+        return []
+    try:
+        from engine import search
+        hits = search.search(q, codes=PROFILE_CODES, lang=_l(lang), k=6)
+    except Exception:  # noqa: BLE001 — no base / no model: the APPC part of the analysis stands on its own
+        return []
+    want = set(lemmas(q))
+    # calibrated on codes_rk.db: on-topic norms score ≥ 0.70 and share a word with the request in their TITLE;
+    # «nearby» norms of another field (a tax-debt request -> «выдача трудовых документов») stay below
+    return [h for h in hits if h.get("rank_score", 0) >= NORM_RANK and want & set(lemmas(h["title"]))][:k]
+
+
+def substitution(answer: str, profile: list[dict], lang: str) -> str:
+    """The body leans on other norms than the ones the dispute is about — a sign of a substituted subject."""
+    if not answer or not profile or not ap.RX["citation"].search(answer):
+        return ""
+    cited = {c for c, rx in _CITED.items() if re.search(rx, answer, re.I)}
+    codes = list(dict.fromkeys(h["code"] for h in profile))
+    if not cited or set(codes) & cited:
+        return ""
+    names = ", ".join(L(lang, "законы РК", "ҚР заңдары") if c == "law" else L(lang, *SHORT[c]) for c in sorted(cited))
+    refs = " · ".join(_mk(L(lang, f"ст. {h['num']} {SHORT[h['code']][0]}", f"{SHORT[h['code']][1]} {h['num']}-бап"),
+                          h.get("url") or h.get("article_url") or "") for h in profile)
+    return L(lang, f"Возможна подмена норм: орган опирается на {names}, а по сути вашего спора применимы {refs}. Ответ со "
+                   "ссылками на непрофильные нормы не разрешает вопрос по существу (ст. 79 АППК РК).",
+             f"Нормалар ауыстырылуы мүмкін: орган {names} сүйенеді, ал дауыңыздың мәні бойынша {refs} қолданылады. "
+             "Бейінді емес нормаларға сілтейтін жауап мәселені мәні бойынша шешпейді (ӘРПК 79-бап).")
+
+
+def _articles(an: dict, lang: str, profile=(), oc: str = "violations") -> list[dict]:
     act = L(lang, APPC, APPC_KZ)
     out = []
-    for code in an["found"]:
-        title_ru, title_kz, nums, _sev = ap.V[code]
-        out.append({"act_name": act, "article": L(lang, "ст. ", "") + ", ".join(str(n) for n in nums) + L(lang, "", "-баптар"),
-                    "violation_reason": f"{L(lang, title_ru, title_kz)}. {an['notes'][code]}", "adilet_url": ""})
-    if not out:
-        out.append({"act_name": act, "article": L(lang, "ст. 79, 80", "79, 80-баптар"), "violation_reason": L(
-            lang, "Явных процедурных нарушений не найдено; общие требования: акт должен быть законным, обоснованным и "
-                  "разрешать все вопросы обращения.",
-            "Айқын рәсімдік бұзушылықтар табылмады; жалпы талаптар: акт заңды, негізделген болуы және жолданымның барлық "
-            "мәселелерін шешуі тиіс."), "adilet_url": ""})
+    if oc == "violations":
+        for code in an["found"]:
+            title_ru, title_kz, nums, _sev = V[code]
+            out.append({"act_name": act, "article": L(lang, "ст. ", "") + ", ".join(str(n) for n in nums) + L(lang, "", "-баптар"),
+                        "violation_reason": f"{L(lang, title_ru, title_kz)}. {an['notes'][code]}",
+                        "adilet_url": unit_link("appk", nums[0], lang, title_ru), "kind": "procedure"})
+    elif oc == "clean":
+        out.append({"act_name": act, "article": L(lang, "ст. 72, 79", "72, 79-баптар"), "violation_reason": L(
+            lang, "Обстоятельства исследуются всесторонне, акт должен быть законным, обоснованным и разрешать вопросы "
+                  "обращения — по этому ответу требование выполнено.",
+            "Мән-жайлар жан-жақты зерттеледі, акт заңды, негізделген және жолданым мәселелерін шешетін болуы тиіс — бұл "
+            "жауап бойынша талап орындалған."), "adilet_url": unit_link("appk", 79, lang, "законный обоснованный"),
+            "kind": "procedure"})
+    for h in profile:
+        quote = h["text"] if len(h["text"]) <= 260 else h["text"][:250].rsplit(" ", 1)[0] + " …"
+        out.append({"act_name": L(lang, *FULL[h["code"]]), "article": L(lang, f"ст. {h['num']}", f"{h['num']}-бап"),
+                    "violation_reason": L(lang, "Профильная норма по сути спора", "Даудың мәні бойынша бейінді норма")
+                    + f": {h['title']}. «{quote}»", "adilet_url": h.get("url") or h.get("article_url") or "",
+                    "kind": "profile"})
     return out
 
 
@@ -268,22 +437,28 @@ def _missing(x: dict, meta: dict, lang: str) -> list[str]:
     return out
 
 
-def _analysis(an: dict, x: dict, matrix: list[dict], lang: str, oc: str = "violations", checks=()) -> str:
+def _analysis(an: dict, x: dict, matrix: list[dict], lang: str, oc: str = "violations", checks=(), profile=(),
+              subst: str = "") -> str:
     """The legal analysis shaped by the real outcome: the violations found / an honest «no brush-off» assessment /
     what is missing and which procedural risks remain."""
     parts = []
     n = {s: sum(1 for m in matrix if m["status"] == s) for s in ("ok", "partial", "ignored")}
     if oc == "clean":
         dl = next((c["finding"] for c in checks if c["check"] == "deadlines"), "")
-        parts.append(L(lang, "Признаков отписки не выявлено.", "Формальды жауап белгілері анықталмады."))
+        parts.append(L(lang, "Вопрос рассмотрен по существу — признаков скрытой отписки не выявлено.",
+                       "Мәселе мәні бойынша қаралды — жасырын формальды жауап белгілері анықталмады."))
         if matrix:
-            parts.append(L(lang, f"Орган ответил по существу всех заявленных требований ({n['ok']} из {len(matrix)}): каждому "
-                                 "требованию соответствует содержательный абзац ответа.",
-                           f"Орган барлық талаптарға мәні бойынша жауап берді ({len(matrix)} ішінен {n['ok']})."))
+            parts.append(L(lang, f"Орган решил по существу все заявленные требования ({n['ok']} из {len(matrix)}): по каждому "
+                                 "в ответе есть конкретное действие, решение или предметный мотивированный ответ по фактам.",
+                           f"Орган барлық талаптарды мәні бойынша шешті ({len(matrix)} ішінен {n['ok']}): әрқайсысы бойынша "
+                           "жауапта нақты әрекет, шешім немесе деректер бойынша уәжді жауап бар."))
         parts.append(L(lang, f"Сроки соблюдены: {dl}" if dl else "Сроки соблюдены (ст. 76 АППК РК).",
                        f"Мерзімдер сақталған: {dl}" if dl else "Мерзімдер сақталған (ӘРПК 76-бап)."))
-        parts.append(L(lang, "Формальные требования к ответу (форма, мотивировка, ст. 79–80 АППК РК) нарушенными не выглядят.",
-                       "Жауапқа қойылатын формальды талаптар (нысан, уәж, ӘРПК 79–80-баптар) бұзылмаған."))
+        parts.append(L(lang, "Оценка опирается на суть, а не на бумагу: шапка бланка, подпись и разъяснение порядка обжалования "
+                             "в зачёт не идут — засчитаны только действия и решения по вашим фактам (",
+                       "Баға қағазға емес, мәнге сүйенеді: бланк, қолтаңба және шағымдану тәртібін түсіндіру есепке "
+                       "алынбайды — тек сіздің деректеріңіз бойынша әрекеттер мен шешімдер ескерілді (")
+                     + _appk_refs((72, 79), lang, "всесторонне обоснованный") + ").")
         parts.append(L(lang, "Вывод: формальных оснований для отмены ответа по АППК РК нет; жалоба в текущем виде с высокой "
                              "вероятностью приведёт к отказу. Если вы не согласны с самим решением, это спор о его законности "
                              "по существу — опишите, с чем именно не согласны.",
@@ -300,19 +475,30 @@ def _analysis(an: dict, x: dict, matrix: list[dict], lang: str, oc: str = "viola
                        f"Анықталған рәсімдік бұзушылықтар мен тәуекелдер: {len(an['found'])}.") if an["found"] else
                      L(lang, "Ответ формально не закрывает заявленные требования.", "Жауап талаптарды формальды түрде жаппайды."))
         for code in an["found"]:
-            parts.append(f"— {L(lang, ap.V[code][0], ap.V[code][1])}: {an['notes'][code]}")
+            parts.append(f"— {L(lang, V[code][0], V[code][1])}: {an['notes'][code]} "
+                         f"→ {_appk_refs(V[code][2], lang, V[code][0])}")
     if matrix and oc != "clean":
-        parts.append(L(lang, f"Требования обращения: {len(matrix)}; отвечено по существу — {n['ok']}, формально/неполно — "
-                             f"{n['partial']}, без ответа — {n['ignored']} (смысловое сравнение текста требования и абзацев ответа).",
-                       f"Жолданым талаптары: {len(matrix)}; мәні бойынша жауап — {n['ok']}, формальды/толық емес — {n['partial']}, "
-                       f"жауапсыз — {n['ignored']} (талап пен жауап абзацтарының мағыналық салыстыруы)."))
+        parts.append(L(lang, f"Требования обращения: {len(matrix)}; решено по существу — {n['ok']}, скрытая отписка — "
+                             f"{n['partial']}, проигнорировано — {n['ignored']} (смысловое сравнение каждого требования с "
+                             "абзацами ответа и проверка, есть ли в нём действие по фактам).",
+                       f"Жолданым талаптары: {len(matrix)}; мәні бойынша шешілді — {n['ok']}, жасырын формальды жауап — "
+                       f"{n['partial']}, елеусіз қалды — {n['ignored']} (әр талапты жауап абзацтарымен мағыналық салыстыру)."))
+    if subst:
+        parts.append(subst)
+    elif profile and oc != "clean":
+        parts.append(L(lang, "Профильные нормы по сути спора: ", "Даудың мәні бойынша бейінді нормалар: ") + " · ".join(
+            _mk(L(lang, f"ст. {h['num']} {SHORT[h['code']][0]}", f"{SHORT[h['code']][1]} {h['num']}-бап"),
+                h.get("url") or h.get("article_url") or "") for h in profile) + L(
+            lang, " — сверьте, ответил ли орган с их учётом.", " — орган оларды ескеріп жауап бергенін тексеріңіз."))
     if oc == "violations":
         for d in an["deadlines"]:
             parts.append(f"{d['label']}" + (f": {d['date']}" if d.get("date") else "") + (f" ({d['note']})" if d.get("note") else ""))
-    parts.append(L(lang, "Разбор выполнен локальным движком Khalen AI на сервере (правила АППК РК + модель смыслового сравнения "
-                         "rubert-tiny2), без облачных сервисов. Это справка, не юридическая консультация.",
-                   "Талдауды Khalen AI жергілікті қозғалтқышы серверде жасады (ҚР ӘРПК ережелері + rubert-tiny2 мағыналық "
-                   "салыстыру моделі), бұлтты сервистерсіз. Бұл анықтама, заң кеңесі емес."))
+    parts.append(L(lang, "Khalen AI · когнитивный ИИ без выдумок: разбор выполнен локальным движком на сервере (АППК РК и "
+                         "кодексы РК из ИПС adilet.zan.kz + смысловая модель rubert-tiny2), без облачных сервисов; каждая норма — "
+                         "со ссылкой на подсвеченный абзац на adilet.zan.kz. Это справка, не юридическая консультация.",
+                   "Khalen AI · ойдан шығармайтын когнитивті ЖИ: талдауды серверде жергілікті қозғалтқыш жасады (ҚР ӘРПК "
+                   "және adilet.zan.kz кодекстері + rubert-tiny2 мағыналық моделі), бұлтты сервистерсіз; әр норма "
+                   "adilet.zan.kz белгіленген абзацына сілтемемен. Бұл анықтама, заң кеңесі емес."))
     return "\n".join(parts)
 
 
@@ -321,18 +507,21 @@ def qualify(x: dict, meta: dict, lang: str) -> dict:
     app, ans = facts.get("application") or "", facts.get("answer") or ""
     matrix = demand_matrix(app, ans, x["demands"], x["paragraphs"]) if (app and ans) else []
     an = ap.analyze(facts, _l(lang), checks=matrix, signals=x["signals"] if ans else None)
+    _sharpen(an, matrix, x, lang)
     silence = "silence" in an["found"]          # no answer and the art. 76 term is over: a complaint on inaction
     if matrix:
         dm = [{"demand": m["req"], "response": m["match"], "verdict": _VERDICT[m["status"]]} for m in matrix]
     else:
         dm = [{"demand": d, "response": "", "verdict": "not_applicable"} for d in x["demands"]]
-    checks = _checks(an, x, target, lang)
+    checks = _checks(an, x, target, lang, dm)
     missing = _missing(x, meta, lang)
     if not ans and not silence and an.get("deadline"):
         d = ap.fmt(an["deadline"])
         missing.append(L(lang, f"ответ органа: срок по ст. 76 АППК РК ещё не истёк (до {d}) — жалоба на бездействие возможна после",
                          f"органның жауабы: ӘРПК 76-бабы бойынша мерзім әлі өтпеген ({d} дейін) — әрекетсіздікке шағым одан кейін"))
     oc = lo.outcome(checks, dm, missing)
+    profile = profile_norms(x, lang) if app else []
+    subst = substitution(ans, profile, lang)
     if target == "application" or (not ans and not silence):
         draft = _first_application(x, meta, lang)     # the user is asking to write to the body: always a draft
     elif oc == "violations":
@@ -351,7 +540,7 @@ def qualify(x: dict, meta: dict, lang: str) -> dict:
                                "adilet_section": L(lang, "АППК РК № 350-VI: административная процедура; досудебное "
                                                          "обжалование (ст. 91–100)",
                                                    "ҚР ӘРПК № 350-VI: әкімшілік рәсім; сотқа дейінгі шағымдану (91–100-баптар)")},
-            "analysis": _analysis(an, x, matrix, lang, oc, checks), "articles": _articles(an, lang) if oc == "violations" else [],
+            "analysis": _analysis(an, x, matrix, lang, oc, checks, profile, subst), "articles": _articles(an, lang, profile, oc),
             "draft_document": draft, "outcome": oc, "missing": missing}
 
 
