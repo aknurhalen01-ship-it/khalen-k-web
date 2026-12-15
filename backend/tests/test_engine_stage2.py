@@ -317,6 +317,7 @@ reset()
 st = pe.new_state("ru")
 d = agent.route(st, "Как приготовить сырники из творога?")
 check("router: a cooking question with no legal signal -> web", d["mode"] == "web", d)
+check("router: a news question («что нового …») -> web", agent.route(pe.new_state("ru"), "Что нового с курултаем: миграция и энергетика?")["mode"] == "web")
 for q in ("Врач в поликлинике нагрубил мне", "Как правильно оформить расписку о займе?", "Я в смятении",
           "задерживают зарплату уже 2 месяца", "что делать дальше?", "Меня оштрафовали за парковку"):
     check(f"router: «{q}» stays legal", agent.route(pe.new_state("ru"), q)["mode"] == "legal")
