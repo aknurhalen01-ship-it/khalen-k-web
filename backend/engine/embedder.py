@@ -40,6 +40,10 @@ class Embedder:
     def __init__(self, path: str, pooling: str = "cls"):
         import numpy as np
         import onnxruntime as ort
+        try:                                    # Zero-Knowledge: no ONNX Runtime telemetry events from the server
+            ort.disable_telemetry_events()
+        except AttributeError:
+            pass
         self.np = np
         so = ort.SessionOptions()
         so.intra_op_num_threads = 1
